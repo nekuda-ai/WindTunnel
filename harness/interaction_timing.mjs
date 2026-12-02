@@ -3,20 +3,66 @@
  * for WindTunnel Playwright runs.
  *
  * Defaults actor attribution strictly to "unknown" with zero agent brand or model
- * fingerprinting. Missing browser APIs (for example LoAF on Firefox/WebKit) stay
- * null rather than being coerced to zero.
+ * fingerprinting. Missing browser APIs (for example LoAF on Firefox/WebKit) and
+ * arms that launch their own browser outside the shared Playwright page stay null
+ * rather than being coerced to zero.
  */
 
 export const VALID_ACTORS = new Set(["human", "agent", "automation", "unknown"]);
+
+export const VALID_INVOCATION_PATHS = new Set([
+  "native-webmcp",
+  "js-bridge",
+  "external-arm-browser",
+  "dom-click",
+  "unknown",
+]);
+
+export const EXTERNAL_BROWSER_ARMS = new Set(["stagehand", "browseruse"]);
 
 export function normalizeActor(actor) {
   return VALID_ACTORS.has(actor) ? actor : "unknown";
 }
 
+export function normalizeInvocationPath(value) {
+  return VALID_INVOCATION_PATHS.has(value) ? value : "unknown";
+}
+
+export function isExternalBrowserArm(armId) {
+  return typeof armId === "string" && EXTERNAL_BROWSER_ARMS.has(armId);
+}
+
+export function inferInvocationPath({
+  armId = null,
+  hasJsBridge = false,
+  toolActivationCount = 0,
+  loafInvokers = [],
+  eventTimingCount = 0,
+} = {}) {
+  if (isExternalBrowserArm(armId)) return "external-arm-browser";
+  if (hasJsBridge) return "js-bridge";
+  if (
+    toolActivationCount > 0 ||
+    loafInvokers.some((v) => /ToolExecuteCallback/i.test(v))
+  ) {
+    return "native-webmcp";
+  }
+  if (typeof armId === "string" && /^wm-/.test(armId)) return "js-bridge";
+  if (
+    eventTimingCount > 0 ||
+    loafInvokers.some((v) => /\.onclick|EventListener/i.test(v)) ||
+    (typeof armId === "string" && /^(cu-|scripted)/.test(armId))
+  ) {
+    return "dom-click";
+  }
+  return "unknown";
+}
+
 /**
  * Browser init script injected via `page.addInitScript` before navigation.
- * Captures Event Timing (`interactionId > 0`), Long Animation Frames (LoAF),
- * `document.modelContext.ontoolactivated`, and optional blinded delay markers.
+ * Captures Event Timing (`interactionId > 0` plus total delivered count),
+ * Long Animation Frames (LoAF), `document.modelContext.ontoolactivated`,
+ * and whether WindTunnel's JS modelContext bridge is present.
  */
 export function interactionTimingInitScript() {
   const g = globalThis;
@@ -30,6 +76,8 @@ export function interactionTimingInitScript() {
     eventTimingSupported: supported.includes("event"),
     loafSupported: supported.includes("long-animation-frame"),
     hasModelContext: typeof document !== "undefined" && "modelContext" in document,
+    hasJsBridge: Boolean(g.__wtModelContextBridge),
+    deliveredEventCount: 0,
     events: [],
     loafs: [],
     toolActivations: [],
@@ -40,6 +88,7 @@ export function interactionTimingInitScript() {
     try {
       const obs = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
+          state.deliveredEventCount += 1;
           if (entry.interactionId && entry.interactionId > 0) {
             state.events.push({
               name: entry.name,
@@ -84,6 +133,7 @@ export function interactionTimingInitScript() {
   }
 
   const hookModelContext = () => {
+    state.hasJsBridge = Boolean(g.__wtModelContextBridge);
     const mc = typeof document !== "undefined" ? document.modelContext : undefined;
     if (!mc || typeof mc.addEventListener !== "function" || mc.__wtHooked) return;
     mc.__wtHooked = true;
@@ -110,8 +160,30 @@ export async function attachInteractionTimingObserver(page) {
   return true;
 }
 
-export async function collectInteractionTiming(page, { actor = "unknown", waitPaintMs = 200 } = {}) {
+export async function collectInteractionTiming(
+  page,
+  { actor = "unknown", armId = null, invocationPath = null, waitPaintMs = 200 } = {},
+) {
   const safeActor = normalizeActor(actor);
+  if (isExternalBrowserArm(armId) || invocationPath === "external-arm-browser") {
+    return {
+      actor: safeActor,
+      invocation_path: "external-arm-browser",
+      observed_in_arm_browser: false,
+      event_timing_supported: null,
+      delivered_event_timing_count: null,
+      event_timing_count: null,
+      max_event_timing_ms: null,
+      loaf_supported: null,
+      loaf_count: null,
+      max_loaf_ms: null,
+      loaf_blocking_ms: null,
+      loaf_invokers: [],
+      tool_activation_count: null,
+      paint_settle_ms: null,
+      has_model_context: null,
+    };
+  }
   if (!page || typeof page.evaluate !== "function") {
     return null;
   }
@@ -141,7 +213,11 @@ export async function collectInteractionTiming(page, { actor = "unknown", waitPa
           });
         });
       }
-      return { ...state, paintSettleMs };
+      return {
+        ...state,
+        hasJsBridge: Boolean(state.hasJsBridge || globalThis.__wtModelContextBridge),
+        paintSettleMs,
+      };
     }, waitPaintMs);
 
     if (!raw) return null;
@@ -157,10 +233,25 @@ export async function collectInteractionTiming(page, { actor = "unknown", waitPa
       ? Math.round(loafs.reduce((sum, l) => sum + (l.blockingDuration || 0), 0) * 10) / 10
       : null;
     const loafInvokers = [...new Set(loafs.flatMap((l) => l.invokers || []))];
+    const toolActivationCount = (raw.toolActivations || []).length;
+    const deliveredCount =
+      typeof raw.deliveredEventCount === "number" ? raw.deliveredEventCount : events.length;
+    const resolvedInvocationPath = invocationPath
+      ? normalizeInvocationPath(invocationPath)
+      : inferInvocationPath({
+          armId,
+          hasJsBridge: Boolean(raw.hasJsBridge),
+          toolActivationCount,
+          loafInvokers,
+          eventTimingCount: events.length,
+        });
 
     return {
       actor: safeActor,
+      invocation_path: resolvedInvocationPath,
+      observed_in_arm_browser: true,
       event_timing_supported: Boolean(raw.eventTimingSupported),
+      delivered_event_timing_count: raw.eventTimingSupported ? deliveredCount : null,
       event_timing_count: raw.eventTimingSupported ? events.length : null,
       max_event_timing_ms: maxEventTimingMs,
       loaf_supported: Boolean(raw.loafSupported),
@@ -168,7 +259,7 @@ export async function collectInteractionTiming(page, { actor = "unknown", waitPa
       max_loaf_ms: maxLoafMs,
       loaf_blocking_ms: loafBlockingMs,
       loaf_invokers: loafInvokers,
-      tool_activation_count: (raw.toolActivations || []).length,
+      tool_activation_count: toolActivationCount,
       paint_settle_ms: raw.paintSettleMs,
       has_model_context: Boolean(raw.hasModelContext),
     };

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeActor,
+  normalizeInvocationPath,
+  inferInvocationPath,
   classifyBlindedDelay,
   scoreBlindedDelayTrial,
 } from "../harness/interaction_timing.mjs";
@@ -141,8 +143,62 @@ test("runBatch attaches interaction_timing only when captureInteractionTiming is
   });
   assert.equal(initAttached, 1);
   assert.equal(enabled.rows[0].interaction_timing.actor, "unknown");
+  assert.equal(enabled.rows[0].interaction_timing.invocation_path, "native-webmcp");
+  assert.equal(enabled.rows[0].interaction_timing.observed_in_arm_browser, true);
   assert.equal(enabled.rows[0].interaction_timing.max_event_timing_ms, 208);
   assert.equal(enabled.rows[0].interaction_timing.loaf_supported, false);
   assert.equal(enabled.rows[0].interaction_timing.max_loaf_ms, null);
   assert.equal(enabled.rows[0].interaction_timing.tool_activation_count, 1);
+});
+
+test("invocation_path separates native-webmcp, js-bridge, external-arm-browser, and dom-click honestly", async () => {
+  assert.equal(normalizeInvocationPath("native-webmcp"), "native-webmcp");
+  assert.equal(normalizeInvocationPath("js-bridge"), "js-bridge");
+  assert.equal(normalizeInvocationPath("external-arm-browser"), "external-arm-browser");
+  assert.equal(normalizeInvocationPath("dom-click"), "dom-click");
+  assert.equal(normalizeInvocationPath("bogus"), "unknown");
+
+  assert.equal(inferInvocationPath({ armId: "stagehand" }), "external-arm-browser");
+  assert.equal(inferInvocationPath({ armId: "browseruse" }), "external-arm-browser");
+  assert.equal(inferInvocationPath({ armId: "wm-claude", hasJsBridge: true }), "js-bridge");
+  assert.equal(
+    inferInvocationPath({ armId: "wm-native", hasJsBridge: false, loafInvokers: ["ToolExecuteCallback"] }),
+    "native-webmcp",
+  );
+  assert.equal(inferInvocationPath({ armId: "cu-claude", eventTimingCount: 1 }), "dom-click");
+
+  const capsule = {
+    baseUrl: "http://127.0.0.1:4321",
+    meta: { id: "demo" },
+    async reset() {},
+    async down() {},
+  };
+  let stagehandInitAttached = 0;
+  const untouchedPage = {
+    async addInitScript() {
+      stagehandInitAttached += 1;
+    },
+    async evaluate() {
+      throw new Error("should not read untouched harness page for external-arm-browser");
+    },
+  };
+  const stagehandRun = await runBatch({
+    siteId: "demo",
+    method: {
+      id: "stagehand",
+      async run() {
+        return { finalText: "ok", turns: 1, transcript: [{ step: 1 }] };
+      },
+    },
+    tasks: [{ id: "t1", tier: "easy", predicate: { type: "contains", value: "ok" } }],
+    n: 1,
+    boot: async () => capsule,
+    page: untouchedPage,
+    captureInteractionTiming: true,
+  });
+  assert.equal(stagehandInitAttached, 0);
+  assert.equal(stagehandRun.rows[0].interaction_timing.invocation_path, "external-arm-browser");
+  assert.equal(stagehandRun.rows[0].interaction_timing.observed_in_arm_browser, false);
+  assert.equal(stagehandRun.rows[0].interaction_timing.event_timing_count, null);
+  assert.equal(stagehandRun.rows[0].interaction_timing.max_loaf_ms, null);
 });

@@ -120,7 +120,11 @@ async function runTrial(browser, url, trial) {
 
     // Allow PerformanceObserver to flush LoAF and Event Timing entries cleanly.
     await page.waitForTimeout(120);
-    const observation = await collectInteractionTiming(page, { actor: "unknown", waitPaintMs: 300 });
+    const observation = await collectInteractionTiming(page, {
+      actor: "unknown",
+      invocationPath: trial.kind === "dom_click" ? "dom-click" : "native-webmcp",
+      waitPaintMs: 300,
+    });
     const scored = scoreBlindedDelayTrial({
       groundTruthPhase: trial.groundTruthPhase,
       groundTruthActor: trial.groundTruthActor,
@@ -196,14 +200,15 @@ try {
 
   console.log(`Chrome Version: ${version}`);
   console.log("");
-  console.log("| Trial | Event Timing (ms) | Max LoAF (ms) | LoAF Invokers | Blind Phase | Actor Guess | Localized | FP Actor |");
-  console.log("| --- | ---: | ---: | --- | --- | --- | :---: | :---: |");
+  console.log("| Trial | Invocation Path | Event Timing (ms) | Max LoAF (ms) | LoAF Invokers | Blind Phase | Actor Guess | Localized | FP Actor |");
+  console.log("| --- | --- | ---: | ---: | --- | --- | --- | :---: | :---: |");
   for (const r of results) {
+    const invPath = r.observation?.invocation_path ?? "unknown";
     const et = r.observation?.max_event_timing_ms ?? "null";
     const loaf = r.observation?.max_loaf_ms ?? "null";
     const invokers = (r.observation?.loaf_invokers ?? []).join(", ") || "none";
     console.log(
-      `| ${r.name} | ${et} | ${loaf} | ${invokers} | ${r.scored.detected_phase} | ${r.scored.actor_guess} | ${r.scored.localized ? "YES" : "NO"} | ${r.scored.false_positive_actor ? "FAIL" : "0%"} |`,
+      `| ${r.name} | ${invPath} | ${et} | ${loaf} | ${invokers} | ${r.scored.detected_phase} | ${r.scored.actor_guess} | ${r.scored.localized ? "YES" : "NO"} | ${r.scored.false_positive_actor ? "FAIL" : "0%"} |`,
     );
   }
   console.log("");
