@@ -1,5 +1,6 @@
 import { bootCapsule } from "./capsule.mjs";
 import { classifyFailure, newRunId, verdictFor } from "./lib.mjs";
+import { attachInteractionTimingObserver, collectInteractionTiming, isExternalBrowserArm } from "./interaction_timing.mjs";
 import { score } from "../scoring/predicates.mjs";
 import { routerAccounting, routerUsage } from "./openrouter.mjs";
 import { costFor } from "./lib.mjs";
@@ -23,6 +24,7 @@ export async function runBatch({
   onStart,
   resumeRows = [],
   shouldStop = () => false,
+  captureInteractionTiming = false,
 }) {
   const capsule = await boot(siteId, { seed, port, ...bootOptions });
   const rows = [];
@@ -48,10 +50,16 @@ export async function runBatch({
             context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
             page = await context.newPage();
           }
+          if (captureInteractionTiming && page && !isExternalBrowserArm(method.id)) {
+            await attachInteractionTimingObserver(page);
+          }
           started = performance.now();
           await onStart?.({ site: siteId, arm: method.id, model, task_id: task.id, attempt_index: repeat });
           result = await method.run({ task, capsule, page, model, transport: method.transport ?? "direct", toolVersion: method.version, receipts, progress });
           result.attemptMs = performance.now() - started;
+          if (captureInteractionTiming && (page || isExternalBrowserArm(method.id))) {
+            result.interaction_timing = await collectInteractionTiming(page, { actor: "unknown", armId: method.id });
+          }
           verdict = result.failure
             ? { pass: false, detail: `harness-${classifyFailure(result.failure)}: ${result.failure}` }
             : await score(task.predicate, capsule, result.finalText);
@@ -121,6 +129,7 @@ export async function runBatch({
           timestamp: new Date().toISOString(),
           transcript: result.transcript ?? [],
           final_text: String(result.finalText ?? "").slice(0, 4000),
+          ...(result.interaction_timing ? { interaction_timing: result.interaction_timing } : {}),
         };
         rows.push(row);
         if (await onResult?.(row) === false) break runs;
