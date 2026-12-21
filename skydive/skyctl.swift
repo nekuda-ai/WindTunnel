@@ -433,6 +433,38 @@ func click(at point: CGPoint) {
     }
 }
 
+func actionNames(_ element: AXUIElement) -> [String] {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String] else { return [] }
+    return list
+}
+
+// Did Skydive take the task? Its text box emptied (or went away), or a Stop control appeared.
+func taskTaken(_ app: NSRunningApplication, field: AXUIElement, head: String) -> Bool {
+    let now = snapshot(of: app)
+    if !now.stopButtons.isEmpty { return true }
+    if now.fields.isEmpty { return true }
+    if let value = axText(field, "AXValue") { return !normalize(value).contains(head) }
+    return false
+}
+
+func sendButtons(_ app: NSRunningApplication) -> [AXUIElement] {
+    var result: [AXUIElement] = []
+    func visit(_ element: AXUIElement, _ depth: Int) {
+        if depth > 64 || result.count > 3 { return }
+        if buttonRoles.contains(role(element)) {
+            let text = label(element)
+            if text.range(of: "\\b(send|submit|start|run|go)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+                && text.range(of: "stop", options: .caseInsensitive) == nil {
+                result.append(element)
+            }
+        }
+        for child in axList(element, "AXChildren") { visit(child, depth + 1) }
+    }
+    for root in roots(AXUIElementCreateApplication(app.processIdentifier)) { visit(root, 0) }
+    return result
+}
+
 func focusReport(_ app: NSRunningApplication?) -> [String: Any] {
     _ = RunLoop.current.run(mode: .default, before: Date())
     var report: [String: Any] = [
@@ -627,11 +659,45 @@ case "submit":
         if let previous = previous { setClipboard(previous) }
         fail("skydive-paste-not-landed")
     }
-    let returnAt = nowMs()
-    _ = press(chord: "return")
-    pause(0.2)
+    // Send it. Return first; if Skydive does not take the task, try its other ways
+    // of sending, one at a time, checking after each so it is never sent twice.
+    var sentBy = ""
+    var returnAt = 0.0
+    let methods = ["return", "send-button", "confirm", "cmd-return", "keypad-enter"]
+    for method in methods {
+        let at = nowMs()
+        switch method {
+        case "return": _ = press(chord: "return")
+        case "send-button":
+            guard let button = sendButtons(app).first else { continue }
+            _ = AXUIElementPerformAction(button, "AXPress" as CFString)
+        case "confirm":
+            guard actionNames(field).contains("AXConfirm") else { continue }
+            _ = AXUIElementPerformAction(field, "AXConfirm" as CFString)
+        case "cmd-return": _ = press(chord: "cmd+return")
+        default:
+            postKey(76, down: true, flags: [])
+            postKey(76, down: false, flags: [])
+        }
+        let until = Date(timeIntervalSinceNow: 3.0)
+        while Date() < until {
+            pause(0.2)
+            if taskTaken(app, field: field, head: head) { sentBy = method; break }
+        }
+        if !sentBy.isEmpty { returnAt = at; break }
+    }
     if let previous = previous { setClipboard(previous) }
-    emit(["ok": true, "t_paste": pasteAt, "t_return": returnAt, "verified": verified])
+    if sentBy.isEmpty {
+        // Leave nothing behind that a stray Return could start later.
+        _ = press(chord: "cmd+a")
+        _ = press(chord: "delete")
+        fail("skydive-did-not-send", [
+            "t_paste": pasteAt,
+            "fieldActions": actionNames(field),
+            "buttons": snapshot(of: app).buttons,
+        ])
+    }
+    emit(["ok": true, "t_paste": pasteAt, "t_return": returnAt, "verified": verified, "sent_by": sentBy])
 
 case "watch":
     requireTrust()

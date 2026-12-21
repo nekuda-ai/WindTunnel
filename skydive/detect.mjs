@@ -41,9 +41,10 @@ const OUT_OF_USAGE = /\bout of usage\b/i;
 //   asked-a-question         its last line ends in "?" and nothing happened for questionMs
 //   idle                     nothing changed on screen or on the page for idleMs
 //   usage-pause              Skydive stopped to ask about usage (an infrastructure stop)
+//   did-not-start            no sign of Skydive working within startMs of sending (infrastructure)
 // `t` in a done verdict is when Skydive's text last changed — the moment it
 // finished replying — not when we noticed.
-export function createDetector({ prompt = "", baselineTexts = [], stableMs = 1_500, noMarkerMs = 5_000, questionMs = 8_000, idleMs = 30_000 } = {}) {
+export function createDetector({ prompt = "", baselineTexts = [], since = null, stableMs = 1_500, noMarkerMs = 5_000, questionMs = 8_000, idleMs = 30_000, startMs = 20_000 } = {}) {
   const baseline = new Set(baselineTexts.map(normalize));
   const promptText = normalize(prompt).toLowerCase();
   const promptHead = promptText.slice(0, 48);
@@ -51,7 +52,7 @@ export function createDetector({ prompt = "", baselineTexts = [], stableMs = 1_5
     const lower = text.toLowerCase();
     return (promptHead.length > 0 && lower.includes(promptHead)) || (lower.length >= 24 && promptText.includes(lower));
   };
-  let signature = null, changedAt = 0, sawStop = false, stopClearedAt = 0, fresh = [];
+  let signature = null, changedAt = 0, sawStop = false, stopClearedAt = 0, fresh = [], active = false, start = since;
 
   const marker = () => {
     for (let i = fresh.length - 1; i >= 0; i--) {
@@ -69,6 +70,7 @@ export function createDetector({ prompt = "", baselineTexts = [], stableMs = 1_5
     current,
     push(snapshot, { lastActivityAt = 0 } = {}) {
       const now = Number(snapshot?.t ?? Date.now());
+      if (start === null) start = now;
       if (snapshot?.running === false) return { done: true, reason: "skydive-closed", t: changedAt || now, ...current() };
       fresh = (snapshot?.texts ?? []).map(normalize).filter((text) => text && !baseline.has(text) && !isPromptEcho(text));
       const nextSignature = fresh.join("\n");
@@ -83,6 +85,8 @@ export function createDetector({ prompt = "", baselineTexts = [], stableMs = 1_5
 
       const asksToContinue = buttons.some((label) => CONTINUE.test(label)) && fresh.some((text) => USAGE.test(text));
       if (asksToContinue || fresh.some((text) => OUT_OF_USAGE.test(text))) return { done: true, reason: "usage-pause", t: now, ...current() };
+      if (fresh.length || stopVisible || lastActivityAt > start) active = true;
+      if (!active && now - start >= startMs) return { done: true, reason: "did-not-start", t: now, ...current() };
 
       const quiet = now - changedAt;
       if (marker() && quiet >= stableMs && (!stopVisible || quiet >= stableMs * 4)) return { done: true, reason: "final-answer", t: changedAt, ...current() };

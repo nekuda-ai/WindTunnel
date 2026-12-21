@@ -38,12 +38,12 @@ export async function run({ task, capsule, model = MODEL }) {
   const metrics = {
     task_id: task.id, model, speed: speedFor(model), reason: "", answer: "", reply: "",
     agent_s: null, billed_s: null, session_s: null, first_action_s: null, last_action_s: null, actions: 0,
-    stop_method: "", quit: false, viewport: "", paste_verified: "", skydive_app: "",
+    stop_method: "", quit: false, viewport: "", paste_verified: "", sent_by: "", skydive_app: "",
   };
   const events = [];
   let server, browser, watcher;
   let failure = "", finalText = "", transcript = [], cost = 0;
-  let submitPerf = null, donePerf = null, pidArgs = null, pasteAt = null, stoppedAt = null;
+  let submitPerf = null, donePerf = null, pidArgs = null, pasteAt = null, stoppedAt = null, started_task = false;
 
   const stopSkydive = async () => {
     if (!pidArgs || stoppedAt) return;
@@ -102,12 +102,14 @@ export async function run({ task, capsule, model = MODEL }) {
     const prompt = buildPrompt(task);
     const promptFile = path.join(os.tmpdir(), `wt-skydive-${process.pid}.txt`);
     fs.writeFileSync(promptFile, prompt);
-    const detector = createDetector({ prompt, baselineTexts: baseline.texts ?? [], idleMs: config.idleMs });
-    const submitted = await sky("submit", [...pidArgs, "--text-file", promptFile], { timeoutMs: 15_000 });
+    const submitted = await sky("submit", [...pidArgs, "--text-file", promptFile], { timeoutMs: 30_000 });
     pasteAt = submitted.t_paste;
     const submitAt = submitted.t_return;
+    started_task = true;
     submitPerf = epochToPerf(submitAt);
     metrics.paste_verified = submitted.verified;
+    metrics.sent_by = submitted.sent_by ?? "";
+    const detector = createDetector({ prompt, baselineTexts: baseline.texts ?? [], since: submitAt, idleMs: config.idleMs });
     say(`${task.id}: sent. Hands off the mouse and keyboard...`);
 
     // 4. Watch Skydive's panel until it is done (or the attempt runs out of time).
@@ -143,6 +145,7 @@ export async function run({ task, capsule, model = MODEL }) {
     transcript = summarizeActions(events, submitAt);
     if (verdict.reason === "timeout") failure = `attempt timeout: ${config.attemptMs / 1000}s agent budget`;
     else if (verdict.reason === "usage-pause") failure = "skydive-infra: Skydive paused for a usage check. Accept it in Skydive, then run again.";
+    else if (verdict.reason === "did-not-start") failure = "skydive-infra: Skydive did not start the task within 20 seconds of sending it";
     else if (verdict.reason === "watch-error") failure = `skydive-infra: watching Skydive failed: ${verdict.error}`;
     else if (verdict.reason === "skydive-closed" && !finalText) failure = "skydive-infra: Skydive closed during the attempt";
   } catch (error) {
@@ -154,7 +157,8 @@ export async function run({ task, capsule, model = MODEL }) {
     await server?.close().catch(() => {});
   }
 
-  if (pasteAt && stoppedAt) {
+  // Bill only attempts Skydive actually took; one that was never sent did not run.
+  if (started_task && pasteAt && stoppedAt) {
     metrics.billed_s = Number(((stoppedAt - pasteAt) / 1000).toFixed(2));
     metrics.session_s = Number(((Date.now() - pasteAt) / 1000).toFixed(2));
     cost = costUsd(stoppedAt - pasteAt, { model, usdPerCredit: config.usdPerCredit });

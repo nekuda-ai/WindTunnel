@@ -65,6 +65,15 @@ test("Skydive's always-on Stop Skydive / Stop and hide composer buttons don't co
   assert.equal(detector.push({ t: 1_600, running: true, texts: ["Final answer: Figma"], buttons }).reason, "final-answer");
 });
 
+test("gives up fast when Skydive never starts the task", () => {
+  const detector = createDetector({ prompt: PROMPT, baselineTexts: ["Ask Skydive"], since: 0 });
+  assert.equal(detector.push(at(10_000, ["Ask Skydive"])).done, false);
+  assert.equal(detector.push(at(20_100, ["Ask Skydive"])).reason, "did-not-start");
+  const working = createDetector({ prompt: PROMPT, since: 0 });
+  working.push(at(1_000, ["Looking at the page"]));
+  assert.notEqual(working.push(at(20_100, ["Looking at the page"]), { lastActivityAt: 19_000 }).reason, "did-not-start");
+});
+
 test("a question back to the user ends the attempt early", () => {
   const detector = createDetector({ prompt: PROMPT });
   detector.push(at(0, ["Which listing do you mean?"]));
@@ -114,6 +123,7 @@ test("harness runs a task through the Skydive arm and scores Skydive's answer", 
     assert.ok(Number(row.est_cost_usd) > 0, "cost is recorded");
     assert.equal(extras[0].answer, "Figma");
     assert.equal(extras[0].reason, "final-answer");
+    assert.equal(extras[0].sent_by, "return");
     assert.ok(extras[0].billed_s >= Number(row.agent_s));
 
     process.env.FAKE_SKYDIVE_MODE = "usage-pause";

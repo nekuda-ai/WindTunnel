@@ -38,7 +38,7 @@ switch (command) {
     const text = fs.readFileSync(option("text-file"), "utf8");
     const now = Date.now();
     write({ ...read(), submittedAt: now, prompt: text });
-    out({ ok: true, t_paste: now - 120, t_return: now, verified: "yes" });
+    out({ ok: true, t_paste: now - 120, t_return: now, verified: "yes", sent_by: "return" });
     break;
   }
   case "watch": {
