@@ -21,6 +21,12 @@ export function settings(env = process.env) {
     // Skydive's hotkey, e.g. "ctrl+space". Empty (default): open the Skydive app like a Dock-icon click.
     shortcut: env.SKYDIVE_SHORTCUT || "",
     manualOpen: env.SKYDIVE_MANUAL_OPEN === "1",
+    // Also read these apps' text (Skydive Helper draws Skydive's on-screen bubbles).
+    also: env.SKYDIVE_ALSO ?? "com.openai.sky.dive",
+    // Backup: read "Final answer: ..." off the screen over the test browser (x,y,w,h). Empty = off.
+    ocrRegion: env.SKYDIVE_OCR_REGION ?? "0,0,1280,940",
+    // Skydive ignored every automatic way of sending in testing; 1 = try them before asking you.
+    autoSend: env.SKYDIVE_AUTO_SEND === "1",
     attemptMs: Number(env.WT_SKYDIVE_ATTEMPT_MS || 240_000),
     idleMs: Number(env.SKYDIVE_IDLE_MS || 30_000),
     // Quit Skydive after each attempt so the next one starts with no memory of it.

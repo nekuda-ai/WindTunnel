@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { startUrl } from "../harness/tasks.mjs";
-import { buildPrompt, costUsd, createDetector, speedFor, summarizeActions } from "../skydive/detect.mjs";
+import { buildPrompt, costUsd, createDetector, FINAL_ANSWER, speedFor, summarizeActions } from "../skydive/detect.mjs";
 import { ensureBuilt, openMode, saveState, settings, sky, watch } from "../skydive/skyctl.mjs";
 
 export const TOOL_VERSION = "skydive-app";
@@ -30,6 +30,13 @@ export const takeLastAttempt = () => {
 };
 
 const say = (message) => console.log(`  [skydive] ${message}`);
+const AX_DIR = path.resolve(import.meta.dirname, "..", "results", "skydive", "ax");
+
+// Skydive's own text plus any "Final answer: ..." read off the screen.
+const withScreenAnswer = (snapshot) => ({
+  ...snapshot,
+  texts: [...(snapshot.texts ?? []), ...(snapshot.ocr ?? []).filter((line) => FINAL_ANSWER.test(line)).map((line) => `[screen] ${line}`)],
+});
 
 export async function run({ task, capsule, model = MODEL }) {
   const config = settings();
@@ -38,12 +45,13 @@ export async function run({ task, capsule, model = MODEL }) {
   const metrics = {
     task_id: task.id, model, speed: speedFor(model), reason: "", answer: "", reply: "",
     agent_s: null, billed_s: null, session_s: null, first_action_s: null, last_action_s: null, actions: 0,
-    stop_method: "", quit: false, viewport: "", paste_verified: "", sent_by: "", skydive_app: "",
+    stop_method: "", quit: false, viewport: "", paste_verified: "", sent_by: "", operator_wait_s: null, skydive_app: "",
+    answer_source: "",
   };
   const events = [];
   let server, browser, watcher;
   let failure = "", finalText = "", transcript = [], cost = 0;
-  let submitPerf = null, donePerf = null, pidArgs = null, pasteAt = null, stoppedAt = null, started_task = false;
+  let submitPerf = null, donePerf = null, pidArgs = null, pasteAt = null, sendAt = null, stoppedAt = null, started_task = false;
 
   const stopSkydive = async () => {
     if (!pidArgs || stoppedAt) return;
@@ -98,18 +106,23 @@ export async function run({ task, capsule, model = MODEL }) {
     pidArgs = ["--pid", String(opened.app.pid)];
 
     // 3. Paste the task and press Return. The clock starts at Return.
-    const baseline = await sky("snapshot", pidArgs, { allowFail: true });
+    const seeArgs = [...(config.also ? ["--also", config.also] : []), ...(config.ocrRegion ? ["--ocr-region", config.ocrRegion] : [])];
+    const baseline = withScreenAnswer(await sky("snapshot", [...pidArgs, ...seeArgs], { allowFail: true }));
     const prompt = buildPrompt(task);
     const promptFile = path.join(os.tmpdir(), `wt-skydive-${process.pid}.txt`);
     fs.writeFileSync(promptFile, prompt);
+    say(`${task.id}: task pasted into Skydive. When you hear the beep, click at the end of its text and press Return.`);
     const submitted = await sky("submit", [...pidArgs, "--text-file", promptFile,
+      ...(config.autoSend ? ["--auto-send"] : []),
       ...(process.env.SKYDIVE_NO_OPERATOR === "1" ? [] : ["--ask-operator"])], { timeoutMs: 120_000 });
     pasteAt = submitted.t_paste;
     const submitAt = submitted.t_return;
+    sendAt = submitAt;
     started_task = true;
     submitPerf = epochToPerf(submitAt);
     metrics.paste_verified = submitted.verified;
     metrics.sent_by = submitted.sent_by ?? "";
+    metrics.operator_wait_s = Number(((submitAt - pasteAt) / 1000).toFixed(2));
     const detector = createDetector({ prompt, baselineTexts: baseline.texts ?? [], since: submitAt, idleMs: config.idleMs });
     say(`${task.id}: sent. Hands off the mouse and keyboard...`);
 
@@ -123,7 +136,8 @@ export async function run({ task, capsule, model = MODEL }) {
         clearInterval(timer);
         resolve(value);
       };
-      watcher = watch([...pidArgs, "--interval", "0.3"], (snapshot) => {
+      watcher = watch([...pidArgs, "--interval", "0.3", ...seeArgs, "--ocr-every", "1"], (raw) => {
+        const snapshot = withScreenAnswer(raw);
         const lastEvent = events.at(-1)?.t ?? 0;
         const result = detector.push(snapshot, { lastActivityAt: Math.max(lastEvent, submitAt) });
         if (result.done) finish(result);
@@ -135,11 +149,22 @@ export async function run({ task, capsule, model = MODEL }) {
     watcher.stop();
     donePerf = epochToPerf(verdict.t ?? Date.now());
 
+    // Save what Skydive exposed at the end (its app and helper), to see where replies live.
+    if (!process.env.SKYCTL) try {
+      fs.mkdirSync(AX_DIR, { recursive: true });
+      const dumps = {};
+      for (const match of ["com.openai.sky.dive", "com.openai.sky.dive.agent"]) {
+        dumps[match] = await sky("dump", ["--match", match], { allowFail: true, timeoutMs: 20_000 });
+      }
+      fs.writeFileSync(path.join(AX_DIR, `${task.id}-${Date.now()}.json`), JSON.stringify({ verdict, dumps }, null, 2));
+    } catch { /* diagnostics only */ }
+
     // 5. Stop Skydive (and quit it, so the next attempt starts with no memory of this one).
     await stopSkydive();
 
     metrics.reason = verdict.reason;
     metrics.answer = verdict.answer ?? "";
+    metrics.answer_source = !verdict.answer ? "" : String(verdict.finalText ?? "").startsWith("[screen]") ? "screen" : "skydive-text";
     metrics.reply = String(verdict.reply ?? "").slice(0, 4000);
     metrics.agent_s = Number(((verdict.t - submitAt) / 1000).toFixed(2));
     finalText = verdict.finalText ?? "";
@@ -159,11 +184,12 @@ export async function run({ task, capsule, model = MODEL }) {
     await server?.close().catch(() => {});
   }
 
-  // Bill only attempts Skydive actually took; one that was never sent did not run.
-  if (started_task && pasteAt && stoppedAt) {
-    metrics.billed_s = Number(((stoppedAt - pasteAt) / 1000).toFixed(2));
+  // Bill from when Skydive took the task until it was stopped; an attempt that was
+  // never sent did not run. (Waiting for the operator's Return is reported separately.)
+  if (started_task && sendAt && stoppedAt) {
+    metrics.billed_s = Number(((stoppedAt - sendAt) / 1000).toFixed(2));
     metrics.session_s = Number(((Date.now() - pasteAt) / 1000).toFixed(2));
-    cost = costUsd(stoppedAt - pasteAt, { model, usdPerCredit: config.usdPerCredit });
+    cost = costUsd(stoppedAt - sendAt, { model, usdPerCredit: config.usdPerCredit });
   }
   metrics.actions = transcript.length;
   metrics.first_action_s = transcript[0]?.t_s ?? null;

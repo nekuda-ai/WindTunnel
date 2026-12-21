@@ -30,7 +30,8 @@ const csvPath = path.join(OUT, `${stamp}.csv`);
 
 console.log("\nWindTunnel x Skydive");
 console.log("The test sites start first (the first time this takes several minutes).");
-console.log("Do not touch the mouse or keyboard until you see DONE.\n");
+console.log("For each task: when you hear a beep, click at the end of the text in Skydive's box and press Return.");
+console.log("Otherwise do not touch the mouse or keyboard until you see DONE.\n");
 
 // Remember which app is in front (Terminal) so it gets the keyboard back at the end.
 let terminal = null;
@@ -60,6 +61,8 @@ result = await runBenchmark(argv, {
       problem: row.failure_category ?? "",
       paste_verified: extra.paste_verified ?? "",
       sent_by: extra.sent_by ?? "",
+      operator_wait_s: extra.operator_wait_s ?? null,
+      answer_source: extra.answer_source ?? "",
       stop_method: extra.stop_method ?? "",
       skydive_app: extra.skydive_app ?? "",
       viewport: extra.viewport ?? "",

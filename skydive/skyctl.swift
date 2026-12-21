@@ -23,6 +23,7 @@
 
 import Cocoa
 import ApplicationServices
+import Vision
 
 // MARK: - Output
 
@@ -465,6 +466,40 @@ func sendButtons(_ app: NSRunningApplication) -> [AXUIElement] {
     return result
 }
 
+// Skydive's own app plus any other running apps whose bundle id contains --also
+// (e.g. com.openai.sky.dive also covers Skydive Helper, which draws Skydive's
+// on-screen bubbles). Texts and buttons are merged.
+func mergedSnapshot(_ app: NSRunningApplication) -> Snapshot {
+    var merged = snapshot(of: app)
+    guard let also = option("also"), !also.isEmpty else { return merged }
+    for other in runningApps(matching: also) where other.processIdentifier != app.processIdentifier {
+        let extra = snapshot(of: other)
+        for text in extra.texts where !merged.texts.contains(text) { merged.texts.append(text) }
+        merged.buttons += extra.buttons
+        merged.stopButtons += extra.stopButtons
+        merged.visited += extra.visited
+    }
+    return merged
+}
+
+// Text on screen inside a region ("x,y,w,h" in points), read with Apple's Vision OCR.
+// A backup for replies Skydive shows only on screen. Needs screen-recording access.
+func ocrLines(region: String) -> [String] {
+    let path = NSTemporaryDirectory() + "skyctl-ocr-\(getpid()).png"
+    let capture = Process()
+    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    capture.arguments = ["-x", "-R", region, "-t", "png", path]
+    do { try capture.run(); capture.waitUntilExit() } catch { return [] }
+    guard let image = NSImage(contentsOfFile: path),
+          let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+    do { try handler.perform([request]) } catch { return [] }
+    return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+}
+
 // Talk to the person at the Mac directly (stdout is read by the harness).
 func tellOperator(_ text: String) {
     if let tty = FileHandle(forWritingAtPath: "/dev/tty") {
@@ -639,9 +674,11 @@ case "open":
 case "snapshot":
     requireTrust()
     guard let app = findSkydive() else { fail("skydive-not-running") }
-    let snap = snapshot(of: app)
-    emit(["ok": true, "t": nowMs(), "pid": Int(app.processIdentifier), "texts": snap.texts,
-          "buttons": snap.buttons, "stop": !snap.stopButtons.isEmpty, "fields": snap.fields.count])
+    let snap = mergedSnapshot(app)
+    var result: [String: Any] = ["ok": true, "t": nowMs(), "pid": Int(app.processIdentifier), "texts": snap.texts,
+          "buttons": snap.buttons, "stop": !snap.stopButtons.isEmpty, "fields": snap.fields.count]
+    if let region = option("ocr-region") { result["ocr"] = ocrLines(region: region) }
+    emit(result)
 
 case "submit":
     requireTrust()
@@ -679,7 +716,10 @@ case "submit":
     var returnAt = 0.0
     // Skydive may ignore keys sent by software, so after Return try ways that go in
     // like the paste did: paste a line break, or insert one through Accessibility.
-    var methods = ["return", "paste-newline", "ax-newline", "send-button", "confirm", "cmd-return", "keypad-enter"]
+    // Skydive takes a real Return but ignored every automatic way of sending in our
+    // tests, so by default ask the person at the Mac at once; --auto-send tries first.
+    var methods = hasFlag("auto-send")
+        ? ["return", "paste-newline", "ax-newline", "send-button", "confirm", "cmd-return", "keypad-enter"] : []
     if hasFlag("ask-operator") { methods.append("operator") }
     for method in methods {
         var at = nowMs()
@@ -695,7 +735,7 @@ case "submit":
             let newline: CFTypeRef = "\n" as CFString
             _ = AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, newline)
         case "operator":
-            tellOperator(">>> Skydive did not take the automatic send. Click at the end of the text in Skydive's box and press Return. Then hands off. <<<")
+            tellOperator(">>> NOW: click at the end of the text in Skydive's box and press Return. Then hands off. <<<")
             let until = Date(timeIntervalSinceNow: 60)
             while Date() < until {
                 pause(0.15)
@@ -748,6 +788,10 @@ case "watch":
     requireTrust()
     let interval = number("interval", 0.3)
     let end = Date(timeIntervalSinceNow: number("max-seconds", 1800))
+    let ocrRegion = option("ocr-region")
+    let ocrEvery = number("ocr-every", 1.0)
+    var lastOCR = Date.distantPast
+    var ocr: [String] = []
     var app = findSkydive()
     while Date() < end {
         if app == nil || app?.isTerminated == true { app = findSkydive() }
@@ -756,9 +800,13 @@ case "watch":
             pause(interval)
             continue
         }
-        let snap = snapshot(of: current)
+        let snap = mergedSnapshot(current)
+        if let region = ocrRegion, Date().timeIntervalSince(lastOCR) >= ocrEvery {
+            ocr = ocrLines(region: region)
+            lastOCR = Date()
+        }
         emit(["t": nowMs(), "running": true, "pid": Int(current.processIdentifier), "texts": snap.texts,
-              "buttons": snap.buttons, "stop": !snap.stopButtons.isEmpty, "visited": snap.visited])
+              "buttons": snap.buttons, "stop": !snap.stopButtons.isEmpty, "visited": snap.visited, "ocr": ocr])
         pause(interval)
     }
     exit(0)

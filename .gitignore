@@ -26,5 +26,6 @@ watchdog-status.json
 results/model-refresh-private/
 results/model-refresh-release-*/
 
-# Skydive helper build output and local state (skydive/README.md)
+# Skydive helper build output and local state, and local Skydive experiment output (skydive/README.md)
 skydive/.bin/
+results/skydive/
