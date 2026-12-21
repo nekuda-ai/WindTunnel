@@ -43,7 +43,7 @@ Results: `results/skydive/<timestamp>.csv` (Skydive columns) and the usual
 | Variable | Default | |
 |---|---|---|
 | `SKYDIVE_SHORTCUT` | none | Skydive's hotkey (e.g. `ctrl+space`); by default Skydive is opened like a Dock-icon click |
-| `SKYDIVE_MATCH` | `skydive` | name or bundle id of the Skydive app |
+| `SKYDIVE_MATCH` | `com.openai.sky.dive` | bundle id (or name) of the Skydive app |
 | `WT_SKYDIVE_ATTEMPT_MS` | `240000` | per-attempt cap (the board uses 600000) |
 | `SKYDIVE_QUIT` | set by doctor | `1` quit Skydive between tasks, `0` keep it open |
 | `SKYDIVE_MANUAL_OPEN` | `0` | `1` = you open Skydive by hand for each task |

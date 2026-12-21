@@ -16,7 +16,8 @@ export const openMode = (config) => config.manualOpen ? ["--manual"] : config.sh
 export function settings(env = process.env) {
   const state = readState();
   return {
-    match: env.SKYDIVE_MATCH || "skydive",
+    // Skydive's bundle id (also matches its helper, which skyctl skips in favour of the app).
+    match: env.SKYDIVE_MATCH || "com.openai.sky.dive",
     // Skydive's hotkey, e.g. "ctrl+space". Empty (default): open the Skydive app like a Dock-icon click.
     shortcut: env.SKYDIVE_SHORTCUT || "",
     manualOpen: env.SKYDIVE_MANUAL_OPEN === "1",

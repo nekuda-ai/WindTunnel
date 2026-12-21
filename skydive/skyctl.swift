@@ -85,11 +85,20 @@ func number(_ name: String, _ fallback: Double) -> Double {
 // the old AXIsProcessTrusted check may not reflect it, so ask the system directly:
 // without permission this call fails with .apiDisabled.
 func axWorks() -> Bool {
+    _ = RunLoop.current.run(mode: .default, before: Date())
+    let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? getpid()
+    let appElement = AXUIElementCreateApplication(pid)
+    _ = AXUIElementSetMessagingTimeout(appElement, 1.0)
+    var value: AnyObject?
+    return AXUIElementCopyAttributeValue(appElement, "AXRole" as CFString, &value) == .success
+}
+
+// Result code of a system-wide query, for diagnostics (0 = success).
+func systemWideCode(_ name: String) -> Int {
     let system = AXUIElementCreateSystemWide()
     _ = AXUIElementSetMessagingTimeout(system, 1.0)
     var value: AnyObject?
-    let result = AXUIElementCopyAttributeValue(system, "AXFocusedApplication" as CFString, &value)
-    return result == .success
+    return Int(AXUIElementCopyAttributeValue(system, name as CFString, &value).rawValue)
 }
 
 func isTrusted(prompt: Bool) -> Bool {
@@ -260,6 +269,8 @@ func runningApps(matching needle: String) -> [NSRunningApplication] {
     let lowered = needle.lowercased()
     return NSWorkspace.shared.runningApplications.filter { app in
         if app.isTerminated { return false }
+        // Only real apps: skips background processes such as our own "npm run skydive:..." node process.
+        if app.activationPolicy == .prohibited || (app.bundleIdentifier ?? "").isEmpty { return false }
         let name = (app.localizedName ?? "").lowercased()
         let bundle = (app.bundleIdentifier ?? "").lowercased()
         return name.contains(lowered) || bundle.contains(lowered)
@@ -354,10 +365,42 @@ func setClipboard(_ text: String) {
 }
 
 // Is the focused element a text box inside this app?
+// The element with keyboard focus inside one app (works where system-wide queries are refused).
+func appFocusedElement(_ app: NSRunningApplication) -> AXUIElement? {
+    let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    _ = AXUIElementSetMessagingTimeout(appElement, 1.0)
+    return axElement(appElement, "AXFocusedUIElement")
+}
+
+// Does this app get the keyboard now? System-wide focus when macOS answers it,
+// otherwise whether the app is the active (frontmost) one.
+func ownsKeyboard(_ app: NSRunningApplication) -> Bool {
+    if let focused = focusedElement() { return pidOf(focused) == app.processIdentifier }
+    _ = RunLoop.current.run(mode: .default, before: Date())
+    if app.isActive { return true }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+}
+
+// Is the focused element a text box inside this app, and does the app get the keyboard?
 func focusedField(in app: NSRunningApplication) -> AXUIElement? {
-    guard let focused = focusedElement() else { return nil }
-    guard pidOf(focused) == app.processIdentifier, fieldRoles.contains(role(focused)) else { return nil }
+    guard ownsKeyboard(app), let focused = appFocusedElement(app), fieldRoles.contains(role(focused)) else { return nil }
     return focused
+}
+
+func focusReport(_ app: NSRunningApplication?) -> [String: Any] {
+    _ = RunLoop.current.run(mode: .default, before: Date())
+    var report: [String: Any] = [
+        "frontmost": NSWorkspace.shared.frontmostApplication?.localizedName ?? "",
+        "systemWideFocusCode": systemWideCode("AXFocusedUIElement"),
+    ]
+    if let app = app {
+        report["skydiveActive"] = app.isActive
+        if let focused = appFocusedElement(app) {
+            report["skydiveFocusedRole"] = role(focused)
+            report["skydiveFocusedLabel"] = label(focused)
+        }
+    }
+    return report
 }
 
 // MARK: - Commands
@@ -472,6 +515,7 @@ case "open":
         "presses": presses,
         "launched": launched,
         "matches": runningApps(matching: option("match") ?? "skydive").map(appInfo),
+        "focus": focusReport(findSkydive()),
     ])
 
 case "snapshot":
@@ -490,6 +534,8 @@ case "submit":
     let previous = NSPasteboard.general.string(forType: .string)
     setClipboard(content)
     pause(0.05)
+    _ = press(chord: "cmd+a")
+    pause(0.1)
     let pasteAt = nowMs()
     _ = press(chord: "cmd+v")
     let head = String(normalize(content).prefix(24))
@@ -555,7 +601,8 @@ case "quit":
         exit(0)
     }
     let identity = (app.localizedName ?? "") + " " + (app.bundleIdentifier ?? "")
-    if identity.range(of: "skydive", options: .caseInsensitive) == nil {
+    if identity.range(of: "skydive", options: .caseInsensitive) == nil
+        && identity.range(of: "sky.dive", options: .caseInsensitive) == nil {
         fail("refusing to quit \(app.localizedName ?? "this app"): it is not the Skydive app")
     }
     _ = app.terminate()
@@ -590,7 +637,7 @@ case "dump":
     let appElement = AXUIElementCreateApplication(app.processIdentifier)
     var budget = 4000
     let trees = roots(appElement).map { dumpTree($0, depth: 0, budget: &budget) }
-    emit(["ok": true, "app": appInfo(app), "roots": trees])
+    emit(["ok": true, "app": appInfo(app), "focus": focusReport(app), "roots": trees])
 
 default:
     emit(["ok": false, "error": "usage: skyctl <doctor|open|snapshot|submit|watch|stop|quit|front|frontmost|key|dump> [options]"])

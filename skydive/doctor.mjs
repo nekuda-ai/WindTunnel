@@ -80,6 +80,7 @@ if (trusted) {
     fs.mkdirSync(path.join(import.meta.dirname, ".bin"), { recursive: true });
     fs.writeFileSync(path.join(import.meta.dirname, ".bin", "doctor.json"), JSON.stringify({ error: error.result ?? error.message, dump }, null, 2));
     console.log("       (details saved to skydive/.bin/doctor.json)");
+    await sky("stop", ["--match", config.match], { allowFail: true });
   }
   if (opened) {
     check(true, `Skydive opens and its text box is ready (${opened.app?.name ?? "?"})`);
