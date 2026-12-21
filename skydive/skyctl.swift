@@ -484,7 +484,7 @@ func mergedSnapshot(_ app: NSRunningApplication) -> Snapshot {
 
 // Text on screen inside a region ("x,y,w,h" in points), read with Apple's Vision OCR.
 // A backup for replies Skydive shows only on screen. Needs screen-recording access.
-func ocrLines(region: String, saveTo: String? = nil) -> [String] {
+func ocrLines(region: String, saveTo: String? = nil, fast: Bool = false) -> [String] {
     let path = saveTo ?? (NSTemporaryDirectory() + "skyctl-ocr-\(getpid()).png")
     let capture = Process()
     capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -493,7 +493,7 @@ func ocrLines(region: String, saveTo: String? = nil) -> [String] {
     guard let image = NSImage(contentsOfFile: path),
           let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
+    request.recognitionLevel = fast ? .fast : .accurate
     request.usesLanguageCorrection = false
     let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
     do { try handler.perform([request]) } catch { return [] }
@@ -739,9 +739,17 @@ case "submit":
         case "operator":
             tellOperator(">>> NOW: click at the end of the text in Skydive's box and press Return. Then hands off. <<<")
             let until = Date(timeIntervalSinceNow: 60)
+            var lastFull = Date()
             while Date() < until {
-                pause(0.15)
-                if taskTaken(app, field: field, head: head) { sentBy = method; at = nowMs(); break }
+                Thread.sleep(forTimeInterval: 0.05)
+                let seen = nowMs()
+                var taken = false
+                if let value = axText(field, "AXValue") { taken = !normalize(value).contains(head) }
+                if !taken && Date().timeIntervalSince(lastFull) >= 0.5 {
+                    lastFull = Date()
+                    taken = taskTaken(app, field: field, head: head)
+                }
+                if taken { sentBy = method; at = seen; break }
             }
             if !sentBy.isEmpty { returnAt = at }
             continue
@@ -791,9 +799,10 @@ case "watch":
     let interval = number("interval", 0.3)
     let end = Date(timeIntervalSinceNow: number("max-seconds", 1800))
     let ocrRegion = option("ocr-region")
-    let ocrEvery = number("ocr-every", 1.0)
+    let ocrEvery = number("ocr-every", 0)
     var lastOCR = Date.distantPast
     var ocr: [String] = []
+    var ocrAt = 0.0
     var app = findSkydive()
     while Date() < end {
         if app == nil || app?.isTerminated == true { app = findSkydive() }
@@ -804,11 +813,13 @@ case "watch":
         }
         let snap = mergedSnapshot(current)
         if let region = ocrRegion, Date().timeIntervalSince(lastOCR) >= ocrEvery {
-            ocr = ocrLines(region: region)
+            // Stamp the moment of the screenshot, not when reading it finished.
+            ocrAt = nowMs()
+            ocr = ocrLines(region: region, fast: true)
             lastOCR = Date()
         }
         emit(["t": nowMs(), "running": true, "pid": Int(current.processIdentifier), "texts": snap.texts,
-              "buttons": snap.buttons, "stop": !snap.stopButtons.isEmpty, "visited": snap.visited, "ocr": ocr])
+              "buttons": snap.buttons, "stop": !snap.stopButtons.isEmpty, "visited": snap.visited, "ocr": ocr, "ocrAt": ocrAt])
         pause(interval)
     }
     exit(0)
