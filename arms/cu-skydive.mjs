@@ -44,7 +44,7 @@ export async function run({ task, capsule, model = MODEL }) {
   const epochToPerf = (epoch) => performance.now() - (Date.now() - epoch);
   const metrics = {
     task_id: task.id, model, speed: speedFor(model), reason: "", answer: "", reply: "",
-    agent_s: null, billed_s: null, session_s: null, first_action_s: null, last_action_s: null, actions: 0,
+    agent_s: null, billed_s: null, until_stop_s: null, cost_upper_usd: null, session_s: null, first_action_s: null, last_action_s: null, actions: 0,
     stop_method: "", quit: false, viewport: "", paste_verified: "", sent_by: "", operator_wait_s: null, skydive_app: "",
     answer_source: "",
   };
@@ -136,7 +136,7 @@ export async function run({ task, capsule, model = MODEL }) {
         clearInterval(timer);
         resolve(value);
       };
-      watcher = watch([...pidArgs, "--interval", "0.3", ...seeArgs, "--ocr-every", "1"], (raw) => {
+      watcher = watch([...pidArgs, "--interval", "0.2", ...seeArgs], (raw) => {
         const snapshot = withScreenAnswer(raw);
         const lastEvent = events.at(-1)?.t ?? 0;
         const result = detector.push(snapshot, { lastActivityAt: Math.max(lastEvent, submitAt) });
@@ -188,12 +188,16 @@ export async function run({ task, capsule, model = MODEL }) {
     await server?.close().catch(() => {});
   }
 
-  // Bill from when Skydive took the task until it was stopped; an attempt that was
-  // never sent did not run. (Waiting for the operator's Return is reported separately.)
+  // Cost = the time Skydive worked (it took the task -> it answered), at its per-second
+  // rate. The time until this script stopped it adds our own checking and is kept as
+  // an upper bound. An attempt that was never sent did not run and costs nothing.
   if (started_task && sendAt && stoppedAt) {
-    metrics.billed_s = Number(((stoppedAt - sendAt) / 1000).toFixed(2));
+    const workedMs = donePerf !== null && submitPerf !== null ? Math.max(0, donePerf - submitPerf) : stoppedAt - sendAt;
+    metrics.billed_s = Number((workedMs / 1000).toFixed(2));
+    metrics.until_stop_s = Number(((stoppedAt - sendAt) / 1000).toFixed(2));
     metrics.session_s = Number(((Date.now() - pasteAt) / 1000).toFixed(2));
-    cost = costUsd(stoppedAt - sendAt, { model, usdPerCredit: config.usdPerCredit });
+    cost = costUsd(workedMs, { model, usdPerCredit: config.usdPerCredit });
+    metrics.cost_upper_usd = Number(costUsd(stoppedAt - sendAt, { model, usdPerCredit: config.usdPerCredit }).toFixed(4));
   }
   metrics.actions = transcript.length;
   metrics.first_action_s = transcript[0]?.t_s ?? null;

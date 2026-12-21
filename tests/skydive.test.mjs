@@ -35,6 +35,21 @@ test("done when a Final answer line stays unchanged; time is when it appeared", 
   assert.equal(verdict.finalText, "Found it. Final answer: Figma");
 });
 
+test("the end is when the answer first appeared, even if other text changes later", () => {
+  const detector = createDetector({ prompt: PROMPT });
+  detector.push(at(0, ["Working"]));
+  detector.push(at(2_000, ["Working", "Final answer: Figma"]));
+  detector.push(at(3_000, ["Done", "Final answer: Figma"]));
+  assert.equal(detector.push(at(4_600, ["Done", "Final answer: Figma"])).t, 2_000);
+});
+
+test("an answer read off the screen is timed from when that screenshot was taken", () => {
+  const detector = createDetector({ prompt: PROMPT });
+  detector.push(at(0, []));
+  detector.push({ t: 2_700, ocrAt: 2_350, running: true, texts: ["[screen] Final answer: Figma"], buttons: [] });
+  assert.equal(detector.push({ t: 4_300, ocrAt: 4_000, running: true, texts: ["[screen] Final answer: Figma"], buttons: [] }).t, 2_350);
+});
+
 test("our own prompt echoed in the panel and older text are ignored", () => {
   const detector = createDetector({ prompt: PROMPT, baselineTexts: ["Final answer: Dribbble"] });
   assert.equal(detector.push(at(0, ["Final answer: Dribbble", PROMPT])).done, false);
@@ -133,7 +148,8 @@ test("harness runs a task through the Skydive arm and scores Skydive's answer", 
     assert.equal(extras[0].answer, "Figma");
     assert.equal(extras[0].reason, "final-answer");
     assert.equal(extras[0].sent_by, "return");
-    assert.ok(extras[0].billed_s >= Number(row.agent_s));
+    assert.ok(Math.abs(extras[0].billed_s - Number(row.agent_s)) < 0.5, "cost is based on Skydive's working time");
+    assert.ok(extras[0].until_stop_s >= extras[0].billed_s, "time until stopped is the upper bound");
 
     process.env.FAKE_SKYDIVE_MODE = "usage-pause";
     const paused = await runBenchmark(argv, { env: { ...env, FAKE_SKYDIVE_MODE: "usage-pause" }, outputRoot, log: () => {} });

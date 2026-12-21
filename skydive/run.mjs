@@ -53,6 +53,8 @@ result = await runBenchmark(argv, {
       infra: /^harness-infra:/.test(String(row.failure_category ?? "")),
       agent_s: Number(row.agent_s),
       billed_s: extra.billed_s ?? null,
+      until_stop_s: extra.until_stop_s ?? null,
+      cost_upper_usd: extra.cost_upper_usd ?? null,
       cost_usd: Number(row.est_cost_usd || 0),
       first_action_s: extra.first_action_s ?? null,
       actions: extra.actions ?? 0,
@@ -98,6 +100,8 @@ if (result?.options && !result.options.help) {
   console.log(`Median agent time:    ${seconds(median(scored.map((line) => line.agent_s))).trim()} s`);
   console.log(`Median billed time:   ${seconds(median(scored.map((line) => line.billed_s))).trim()} s`);
   console.log(`Median cost per task: ${dollars(median(scored.map((line) => line.cost_usd))).trim()}`);
-  console.log(`Total cost:           ${dollars(total).trim()}  (list price at credit rates; $0 extra if inside your plan's included usage)`);
+  console.log(`Total cost:           ${dollars(total).trim()}  (Skydive's working time at credit rates; $0 extra inside your plan's included usage)`);
+  const upper = lines.reduce((sum, line) => sum + (Number(line.cost_upper_usd) || 0), 0);
+  console.log(`Upper bound:          ${dollars(upper).trim()}  (if Skydive also bills the seconds until this script stopped it)`);
   console.log(`Saved:                ${path.relative(ROOT, csvPath)}`);
 }

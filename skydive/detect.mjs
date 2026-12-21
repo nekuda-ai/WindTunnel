@@ -54,6 +54,7 @@ export function createDetector({ prompt = "", baselineTexts = [], since = null, 
     return (promptHead.length > 0 && lower.includes(promptHead)) || (lower.length >= 24 && promptText.includes(lower));
   };
   let signature = null, changedAt = 0, sawStop = false, stopClearedAt = 0, fresh = [], active = false, start = since;
+  let answerSince = null;
 
   const marker = () => {
     for (let i = fresh.length - 1; i >= 0; i--) {
@@ -92,8 +93,15 @@ export function createDetector({ prompt = "", baselineTexts = [], since = null, 
         return { done: true, reason: "page-idle", t: Math.max(changedAt, lastActivityAt), ...current() };
       }
 
+      // When did the final answer first show? For text read off the screen, the
+      // moment that screenshot was taken (snapshot.ocrAt), not when we got to it.
+      const found = marker();
+      if (found && answerSince === null) {
+        answerSince = found.text.startsWith("[screen]") && Number(snapshot?.ocrAt) > 0 ? Number(snapshot.ocrAt) : now;
+      }
+      if (!found) answerSince = null;
       const quiet = now - changedAt;
-      if (marker() && quiet >= stableMs && (!stopVisible || quiet >= stableMs * 4)) return { done: true, reason: "final-answer", t: changedAt, ...current() };
+      if (found && quiet >= stableMs && (!stopVisible || quiet >= stableMs * 4)) return { done: true, reason: "final-answer", t: answerSince ?? changedAt, ...current() };
       if (!fresh.length) return { done: false };
 
       const idleFor = now - Math.max(changedAt, lastActivityAt);
