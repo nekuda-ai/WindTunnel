@@ -23,8 +23,9 @@ export function settings(env = process.env) {
     manualOpen: env.SKYDIVE_MANUAL_OPEN === "1",
     // Also read these apps' text (Skydive Helper draws Skydive's on-screen bubbles).
     also: env.SKYDIVE_ALSO ?? "com.openai.sky.dive",
-    // Backup: read "Final answer: ..." off the screen over the test browser (x,y,w,h). Empty = off.
-    ocrRegion: env.SKYDIVE_OCR_REGION ?? "0,0,1280,940",
+    // Read "Final answer: ..." off the screen: "screen" = whole main display (Skydive's
+    // bubble can appear outside the browser), or a region "x,y,w,h". Empty = off.
+    ocrRegion: env.SKYDIVE_OCR_REGION ?? "screen",
     // Skydive ignored every automatic way of sending in testing; 1 = try them before asking you.
     autoSend: env.SKYDIVE_AUTO_SEND === "1",
     attemptMs: Number(env.WT_SKYDIVE_ATTEMPT_MS || 240_000),

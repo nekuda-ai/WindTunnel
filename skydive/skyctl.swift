@@ -488,7 +488,8 @@ func ocrLines(region: String, saveTo: String? = nil, fast: Bool = false) -> [Str
     let path = saveTo ?? (NSTemporaryDirectory() + "skyctl-ocr-\(getpid()).png")
     let capture = Process()
     capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    capture.arguments = ["-x", "-R", region, "-t", "png", path]
+    // "screen" = the whole main display; otherwise a region "x,y,w,h".
+    capture.arguments = region == "screen" ? ["-x", "-m", "-t", "png", path] : ["-x", "-R", region, "-t", "png", path]
     do { try capture.run(); capture.waitUntilExit() } catch { return [] }
     guard let image = NSImage(contentsOfFile: path),
           let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }

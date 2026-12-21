@@ -63,6 +63,12 @@ test("an answer that flickers out of some screen frames still counts", () => {
   assert.equal(verdict.answer, "Figma");
 });
 
+test("text already on screen before the task (e.g. an old bubble) is ignored despite reading noise", () => {
+  const detector = createDetector({ prompt: PROMPT, baselineTexts: ["[screen] Final answer: Figma"], since: 0 });
+  assert.equal(detector.push(at(1_000, ["[screen] Final answer; Figma."]), { lastActivityAt: 500 }).done, false);
+  assert.equal(detector.push(at(3_000, ["[screen] Final answer; Figma."]), { lastActivityAt: 500 }).done, false);
+});
+
 test("our own prompt echoed in the panel and older text are ignored", () => {
   const detector = createDetector({ prompt: PROMPT, baselineTexts: ["Final answer: Dribbble"] });
   assert.equal(detector.push(at(0, ["Final answer: Dribbble", PROMPT])).done, false);

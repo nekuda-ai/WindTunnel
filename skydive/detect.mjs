@@ -15,6 +15,8 @@ export const costUsd = (billedMs, { model = "", usdPerCredit = USD_PER_CREDIT } 
   Math.max(0, Number(billedMs) || 0) / 60_000 * creditsPerMinute(model) * usdPerCredit;
 
 export const normalize = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+// Looser key for "was this already on screen?": screen reading varies punctuation and spacing.
+const sameText = (text) => normalize(text).toLowerCase().replace(/^\[screen\]\s*/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 // Same contract as the other arms' system prompt (end with "Final answer: ..."),
 // worded so the marker itself never appears in what we paste: the detector looks
@@ -47,7 +49,7 @@ const OUT_OF_USAGE = /\bout of usage\b/i;
 // `t` in a done verdict is when Skydive's text last changed — the moment it
 // finished replying — not when we noticed.
 export function createDetector({ prompt = "", baselineTexts = [], since = null, stableMs = 1_500, noMarkerMs = 5_000, questionMs = 8_000, idleMs = 30_000, startMs = 20_000, pageIdleMs = 45_000 } = {}) {
-  const baseline = new Set(baselineTexts.map(normalize));
+  const baseline = new Set(baselineTexts.map(sameText));
   const promptText = normalize(prompt).toLowerCase();
   const promptHead = promptText.slice(0, 48);
   const isPromptEcho = (text) => {
@@ -76,7 +78,7 @@ export function createDetector({ prompt = "", baselineTexts = [], since = null, 
       const now = Number(snapshot?.t ?? Date.now());
       if (start === null) start = now;
       if (snapshot?.running === false) return { done: true, reason: "skydive-closed", t: changedAt || now, ...current() };
-      fresh = (snapshot?.texts ?? []).map(normalize).filter((text) => text && !baseline.has(text) && !isPromptEcho(text));
+      fresh = (snapshot?.texts ?? []).map(normalize).filter((text) => text && !baseline.has(sameText(text)) && !isPromptEcho(text));
       const nextSignature = fresh.join("\n");
       if (nextSignature !== signature) { signature = nextSignature; changedAt = now; }
 
