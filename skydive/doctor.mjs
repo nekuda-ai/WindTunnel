@@ -55,7 +55,8 @@ if (built) {
   const report = await sky("doctor", ["--prompt", "--match", config.match], { allowFail: true });
   trusted = report.trusted === true;
   check(trusted, "Terminal may control the Mac (Accessibility)",
-    "System Settings > Privacy & Security > Accessibility: turn on Terminal. Then quit Terminal (Cmd+Q), reopen it, and run this again.");
+    "System Settings > Privacy & Security > System & App Protection Override (macOS 27.3+; older macOS: Accessibility): "
+    + "turn on Terminal. Then quit Terminal (Cmd+Q), reopen it, and run this again.");
 }
 
 if (trusted) {
