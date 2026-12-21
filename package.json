@@ -9,7 +9,11 @@
   },
   "scripts": {
     "bench": "node harness/cli.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "skydive:doctor": "bash skydive/env.sh node skydive/doctor.mjs",
+    "skydive:try": "bash skydive/env.sh node skydive/run.mjs --sites directory-9d8 --task-ids directory-search --n 1 --budget 5 --label skydive-try",
+    "skydive:first": "bash skydive/env.sh node skydive/run.mjs --sites lite --preset smoke --n 1 --budget 20 --label skydive-first",
+    "skydive:run": "bash skydive/env.sh node skydive/run.mjs"
   },
   "// dependencies": "Pinned exact, not ranged: a silent minor bump in an agent SDK or in Chromium moves benchmark numbers, which would break comparability across runs the same way an unpinned site commit would. Bump deliberately, and note it in the run's PROVENANCE.md.",
   "dependencies": {

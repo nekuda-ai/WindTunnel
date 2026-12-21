@@ -24,6 +24,8 @@ const INFRA = new RegExp([
   "connection error", "apiconnectionerror", "request timed out", "socket hang up", "upstream (?:connect|request)",
   "econnreset", "econnrefused", "etimedout", "enotfound", "eai_again", "epipe",
   "capsule (?:boot|reset)", "boot-timeout", "reset-timeout", "probe-error:", "fetch failed",
+  // Skydive arm: the desktop app could not be driven (not open, not focused, paused for usage).
+  "skydive-infra:",
 ].join("|"), "i");
 
 // Chromium can lose screenshot capture before the model sees the page.

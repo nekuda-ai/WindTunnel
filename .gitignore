@@ -25,3 +25,6 @@ watchdog-status.json
 # Private model-refresh smokes, receipts, ledger and checkpoints
 results/model-refresh-private/
 results/model-refresh-release-*/
+
+# Skydive helper build output and local state (skydive/README.md)
+skydive/.bin/

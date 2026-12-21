@@ -16,6 +16,7 @@ import { run as runWMStagehandV4Gemini, TOOL_VERSION as WM_STAGEHAND_V4_GEMINI_V
 import { run as runCUGemini, TOOL_VERSION as CU_GEMINI_VERSION } from "../arms/cu-gemini.mjs";
 import { run as runWMGemini, TOOL_VERSION as WM_GEMINI_VERSION } from "../arms/wm-gemini.mjs";
 import { run as runWMChat, TOOL_VERSION as WM_CHAT_VERSION } from "../arms/wm-chat.mjs";
+import { run as runCUSkydive, TOOL_VERSION as CU_SKYDIVE_VERSION, MODEL as CU_SKYDIVE_MODEL } from "../arms/cu-skydive.mjs";
 import { assertNativeAnthropic, modelSpec } from "./openrouter.mjs";
 import { bootCapsule } from "./capsule.mjs";
 import { runBatch } from "./run.mjs";
@@ -48,6 +49,8 @@ const ARMS = {
   "wm-stagehand-v4-gemini": { id: "wm-stagehand-v4-gemini", run: runWMStagehandV4Gemini, model: "gemini-3.6-flash", version: WM_STAGEHAND_V4_GEMINI_VERSION, key: "GEMINI_API_KEY", paid: true, webmcp: true },
   "cu-gemini": { id: "cu-gemini", run: runCUGemini, model: "gemini-3.6-flash", version: CU_GEMINI_VERSION, key: "GEMINI_API_KEY", paid: true },
   "wm-gemini": { id: "wm-gemini", run: runWMGemini, model: "gemini-3.6-flash", version: WM_GEMINI_VERSION, key: "GEMINI_API_KEY", paid: true, webmcp: true },
+  // OpenAI Skydive (desktop app, macOS only): no API key; billed per second of use. See skydive/README.md.
+  "cu-skydive": { id: "cu-skydive", run: runCUSkydive, model: CU_SKYDIVE_MODEL, version: CU_SKYDIVE_VERSION, paid: true },
 };
 
 export const USAGE = `Usage: node harness/cli.mjs [options]
