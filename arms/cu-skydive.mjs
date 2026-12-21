@@ -102,7 +102,8 @@ export async function run({ task, capsule, model = MODEL }) {
     const prompt = buildPrompt(task);
     const promptFile = path.join(os.tmpdir(), `wt-skydive-${process.pid}.txt`);
     fs.writeFileSync(promptFile, prompt);
-    const submitted = await sky("submit", [...pidArgs, "--text-file", promptFile], { timeoutMs: 30_000 });
+    const submitted = await sky("submit", [...pidArgs, "--text-file", promptFile,
+      ...(process.env.SKYDIVE_NO_OPERATOR === "1" ? [] : ["--ask-operator"])], { timeoutMs: 120_000 });
     pasteAt = submitted.t_paste;
     const submitAt = submitted.t_return;
     started_task = true;
@@ -150,6 +151,7 @@ export async function run({ task, capsule, model = MODEL }) {
     else if (verdict.reason === "skydive-closed" && !finalText) failure = "skydive-infra: Skydive closed during the attempt";
   } catch (error) {
     failure = error.message.startsWith("skydive-infra:") ? error.message : `skydive-infra: ${error.message}`;
+    if (error.result) metrics.diagnostics = error.result;
   } finally {
     watcher?.stop();
     await stopSkydive().catch(() => {});

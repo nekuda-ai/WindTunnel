@@ -59,12 +59,13 @@ result = await runBenchmark(argv, {
       answer: extra.answer ?? "",
       problem: row.failure_category ?? "",
       paste_verified: extra.paste_verified ?? "",
+      sent_by: extra.sent_by ?? "",
       stop_method: extra.stop_method ?? "",
       skydive_app: extra.skydive_app ?? "",
       viewport: extra.viewport ?? "",
     };
     lines.push(line);
-    fs.appendFileSync(jsonlPath, JSON.stringify({ ...line, reply: extra.reply ?? "", final_text: row.final_text ?? "" }) + "\n");
+    fs.appendFileSync(jsonlPath, JSON.stringify({ ...line, reply: extra.reply ?? "", final_text: row.final_text ?? "", diagnostics: extra.diagnostics ?? null }) + "\n");
     if (!printedHeader) {
       printedHeader = true;
       console.log("\nRESULT  TASK                     AGENT s  BILLED s    COST  ANSWER / PROBLEM");

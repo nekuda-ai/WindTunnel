@@ -465,6 +465,20 @@ func sendButtons(_ app: NSRunningApplication) -> [AXUIElement] {
     return result
 }
 
+// Talk to the person at the Mac directly (stdout is read by the harness).
+func tellOperator(_ text: String) {
+    if let tty = FileHandle(forWritingAtPath: "/dev/tty") {
+        tty.write(("\u{7}\n" + text + "\n").data(using: .utf8) ?? Data())
+        try? tty.close()
+    }
+    NSSound.beep()
+}
+
+func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success && settable.boolValue
+}
+
 func focusReport(_ app: NSRunningApplication?) -> [String: Any] {
     _ = RunLoop.current.run(mode: .default, before: Date())
     var report: [String: Any] = [
@@ -663,11 +677,32 @@ case "submit":
     // of sending, one at a time, checking after each so it is never sent twice.
     var sentBy = ""
     var returnAt = 0.0
-    let methods = ["return", "send-button", "confirm", "cmd-return", "keypad-enter"]
+    // Skydive may ignore keys sent by software, so after Return try ways that go in
+    // like the paste did: paste a line break, or insert one through Accessibility.
+    var methods = ["return", "paste-newline", "ax-newline", "send-button", "confirm", "cmd-return", "keypad-enter"]
+    if hasFlag("ask-operator") { methods.append("operator") }
     for method in methods {
-        let at = nowMs()
+        var at = nowMs()
         switch method {
         case "return": _ = press(chord: "return")
+        case "paste-newline":
+            setClipboard("\n")
+            pause(0.05)
+            at = nowMs()
+            _ = press(chord: "cmd+v")
+        case "ax-newline":
+            guard isSettable(field, "AXSelectedText") else { continue }
+            let newline: CFTypeRef = "\n" as CFString
+            _ = AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, newline)
+        case "operator":
+            tellOperator(">>> Skydive did not take the automatic send. Click at the end of the text in Skydive's box and press Return. Then hands off. <<<")
+            let until = Date(timeIntervalSinceNow: 60)
+            while Date() < until {
+                pause(0.15)
+                if taskTaken(app, field: field, head: head) { sentBy = method; at = nowMs(); break }
+            }
+            if !sentBy.isEmpty { returnAt = at }
+            continue
         case "send-button":
             guard let button = sendButtons(app).first else { continue }
             _ = AXUIElementPerformAction(button, "AXPress" as CFString)
@@ -686,17 +721,27 @@ case "submit":
         }
         if !sentBy.isEmpty { returnAt = at; break }
     }
-    if let previous = previous { setClipboard(previous) }
     if sentBy.isEmpty {
-        // Leave nothing behind that a stray Return could start later.
-        _ = press(chord: "cmd+a")
-        _ = press(chord: "delete")
-        fail("skydive-did-not-send", [
+        let diagnostics: [String: Any] = [
             "t_paste": pasteAt,
+            "fieldRole": role(field),
             "fieldActions": actionNames(field),
+            "valueSettable": isSettable(field, "AXValue"),
+            "selectedTextSettable": isSettable(field, "AXSelectedText"),
+            "fieldValue": String((axText(field, "AXValue") ?? "").prefix(120)),
             "buttons": snapshot(of: app).buttons,
-        ])
+            "focus": focusReport(app),
+        ]
+        // Leave nothing behind that a stray Return could start later. Cut goes in the
+        // same way the paste did (a menu shortcut), so it works where keys may not.
+        _ = press(chord: "cmd+a")
+        pause(0.1)
+        _ = press(chord: "cmd+x")
+        pause(0.2)
+        if let previous = previous { setClipboard(previous) }
+        fail("skydive-did-not-send", diagnostics)
     }
+    if let previous = previous { setClipboard(previous) }
     emit(["ok": true, "t_paste": pasteAt, "t_return": returnAt, "verified": verified, "sent_by": sentBy])
 
 case "watch":
