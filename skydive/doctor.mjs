@@ -59,6 +59,10 @@ if (built) {
     + `turn on ${terminalName}, with "Control Your Mac, Apps, and Settings" and "Read and Monitor Everything" allowed. `
     + `Then quit ${terminalName} completely (Cmd+Q), reopen it, and run this again.`;
   check(trusted, `${terminalName} may read and control other apps`, permissionFix);
+  if (!trusted || report.postEvents !== true) {
+    console.log(`       (details: trust flag ${report.axApi}, app access ${report.axWorks}, keystrokes ${report.postEvents}, `
+      + `run from ${terminalName})`);
+  }
   if (trusted) check(report.postEvents === true, `${terminalName} may send keystrokes`, permissionFix);
   trusted = trusted && report.postEvents === true;
 }
