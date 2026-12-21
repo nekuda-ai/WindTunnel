@@ -484,8 +484,8 @@ func mergedSnapshot(_ app: NSRunningApplication) -> Snapshot {
 
 // Text on screen inside a region ("x,y,w,h" in points), read with Apple's Vision OCR.
 // A backup for replies Skydive shows only on screen. Needs screen-recording access.
-func ocrLines(region: String) -> [String] {
-    let path = NSTemporaryDirectory() + "skyctl-ocr-\(getpid()).png"
+func ocrLines(region: String, saveTo: String? = nil) -> [String] {
+    let path = saveTo ?? (NSTemporaryDirectory() + "skyctl-ocr-\(getpid()).png")
     let capture = Process()
     capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     capture.arguments = ["-x", "-R", region, "-t", "png", path]
@@ -542,6 +542,7 @@ case "doctor":
         "axApi": AXIsProcessTrusted(),
         "axWorks": axWorks(),
         "postEvents": canPostEvents(request: hasFlag("prompt")),
+        "screenCapture": CGPreflightScreenCaptureAccess() || (hasFlag("prompt") && CGRequestScreenCaptureAccess()),
         "macos": ProcessInfo.processInfo.operatingSystemVersionString,
         "matches": runningApps(matching: needle).map(appInfo),
         "chatgpt": runningApps(matching: "chatgpt").map(appInfo),
@@ -677,7 +678,8 @@ case "snapshot":
     let snap = mergedSnapshot(app)
     var result: [String: Any] = ["ok": true, "t": nowMs(), "pid": Int(app.processIdentifier), "texts": snap.texts,
           "buttons": snap.buttons, "stop": !snap.stopButtons.isEmpty, "fields": snap.fields.count]
-    if let region = option("ocr-region") { result["ocr"] = ocrLines(region: region) }
+    if let region = option("ocr-region") { result["ocr"] = ocrLines(region: region, saveTo: option("ocr-save")) }
+    result["screenCapture"] = CGPreflightScreenCaptureAccess()
     emit(result)
 
 case "submit":
