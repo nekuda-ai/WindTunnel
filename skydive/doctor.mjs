@@ -54,9 +54,13 @@ const terminal = built ? await sky("frontmost", [], { allowFail: true }) : null;
 if (built) {
   const report = await sky("doctor", ["--prompt", "--match", config.match], { allowFail: true });
   trusted = report.trusted === true;
-  check(trusted, "Terminal may control the Mac (Accessibility)",
-    "System Settings > Privacy & Security > System & App Protection Override (macOS 27.3+; older macOS: Accessibility): "
-    + "turn on Terminal. Then quit Terminal (Cmd+Q), reopen it, and run this again.");
+  const terminalName = terminal?.app?.name || "Terminal";
+  const permissionFix = `System Settings > Privacy & Security > System & App Protection Override (older macOS: Accessibility): `
+    + `turn on ${terminalName}, with "Control Your Mac, Apps, and Settings" and "Read and Monitor Everything" allowed. `
+    + `Then quit ${terminalName} completely (Cmd+Q), reopen it, and run this again.`;
+  check(trusted, `${terminalName} may read and control other apps`, permissionFix);
+  if (trusted) check(report.postEvents === true, `${terminalName} may send keystrokes`, permissionFix);
+  trusted = trusted && report.postEvents === true;
 }
 
 if (trusted) {

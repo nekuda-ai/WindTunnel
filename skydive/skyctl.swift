@@ -80,9 +80,28 @@ func number(_ name: String, _ fallback: Double) -> Double {
 
 // MARK: - Accessibility
 
+// Do Accessibility calls into other apps actually work for us? On macOS 27.3,
+// control of other apps is granted under System & App Protection Override, and
+// the old AXIsProcessTrusted check may not reflect it, so ask the system directly:
+// without permission this call fails with .apiDisabled.
+func axWorks() -> Bool {
+    let system = AXUIElementCreateSystemWide()
+    _ = AXUIElementSetMessagingTimeout(system, 1.0)
+    var value: AnyObject?
+    let result = AXUIElementCopyAttributeValue(system, "AXFocusedApplication" as CFString, &value)
+    return result == .success
+}
+
 func isTrusted(prompt: Bool) -> Bool {
+    if axWorks() { return true }
     let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
     return AXIsProcessTrustedWithOptions(options)
+}
+
+// May we send keystrokes to other apps (the paste and Return into Skydive)?
+func canPostEvents(request: Bool) -> Bool {
+    if CGPreflightPostEventAccess() { return true }
+    return request ? CGRequestPostEventAccess() : false
 }
 
 func requireTrust() {
@@ -350,6 +369,9 @@ case "doctor":
     var report: [String: Any] = [
         "ok": trusted,
         "trusted": trusted,
+        "axApi": AXIsProcessTrusted(),
+        "axWorks": axWorks(),
+        "postEvents": canPostEvents(request: hasFlag("prompt")),
         "macos": ProcessInfo.processInfo.operatingSystemVersionString,
         "matches": runningApps(matching: needle).map(appInfo),
         "chatgpt": runningApps(matching: "chatgpt").map(appInfo),
