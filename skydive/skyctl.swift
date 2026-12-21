@@ -381,10 +381,47 @@ func ownsKeyboard(_ app: NSRunningApplication) -> Bool {
     return NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
 }
 
-// Is the focused element a text box inside this app, and does the app get the keyboard?
+func isFocused(_ element: AXUIElement) -> Bool {
+    return (axValue(element, "AXFocused") as? Bool) ?? false
+}
+
+// Is a text box inside this app focused, and does the app get the keyboard?
+// Skydive may not report a focused element to the app, so also accept a text
+// box that says it is focused.
 func focusedField(in app: NSRunningApplication) -> AXUIElement? {
-    guard ownsKeyboard(app), let focused = appFocusedElement(app), fieldRoles.contains(role(focused)) else { return nil }
-    return focused
+    guard ownsKeyboard(app) else { return nil }
+    if let focused = appFocusedElement(app), fieldRoles.contains(role(focused)) { return focused }
+    return snapshot(of: app).fields.first(where: { isFocused($0) })
+}
+
+func axPoint(_ element: AXUIElement, _ name: String) -> CGPoint? {
+    guard let value = axValue(element, name), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var point = CGPoint.zero
+    return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
+}
+
+func axSize(_ element: AXUIElement, _ name: String) -> CGSize? {
+    guard let value = axValue(element, name), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var size = CGSize.zero
+    return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size : nil
+}
+
+func center(of element: AXUIElement) -> CGPoint? {
+    guard let origin = axPoint(element, "AXPosition"), let size = axSize(element, "AXSize"),
+          size.width > 0, size.height > 0 else { return nil }
+    return CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+}
+
+// One left click at a screen point (used only to put the cursor in Skydive's
+// text box before a task starts, never while Skydive works).
+func click(at point: CGPoint) {
+    let source = CGEventSource(stateID: .hidSystemState)
+    for type in [CGEventType.mouseMoved, CGEventType.leftMouseDown, CGEventType.leftMouseUp] {
+        if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) {
+            event.post(tap: .cghidEventTap)
+        }
+        Thread.sleep(forTimeInterval: 0.06)
+    }
 }
 
 func focusReport(_ app: NSRunningApplication?) -> [String: Any] {
@@ -451,6 +488,7 @@ case "open":
     var lastPress = Date.distantPast
     var launched = false
     var focusTries = 0
+    var clicked = false
     var appPath = option("bundle-path") ?? ""
     // Already open with a text box? Focus it instead of pressing the shortcut,
     // because pressing it again would hide Skydive.
@@ -498,11 +536,36 @@ case "open":
             exit(0)
         }
         let snap = snapshot(of: app)
-        if let field = snap.fields.first, focusTries < 4 {
-            focusTries += 1
-            makeFrontmost(app)
-            _ = setTrue(field, "AXFocused")
-            continue
+        if let field = snap.fields.first {
+            if focusTries < 2 {
+                focusTries += 1
+                makeFrontmost(app)
+                if let window = axElement(field, "AXWindow") {
+                    _ = AXUIElementPerformAction(window, "AXRaise" as CFString)
+                    _ = setTrue(window, "AXMain")
+                    _ = setTrue(window, "AXFocused")
+                }
+                _ = setTrue(field, "AXFocused")
+                continue
+            }
+            if !manual, !clicked, let point = center(of: field) {
+                makeFrontmost(app)
+                click(at: point)
+                clicked = true
+                pause(0.5)
+                if let ready = focusedField(in: app) {
+                    emit(["ok": true, "app": appInfo(app), "role": role(ready), "presses": presses, "launched": launched,
+                          "clicked": true, "focusConfirmed": true])
+                    exit(0)
+                }
+                // Clicked into the box but macOS gives no focus signal. Report ready but
+                // unconfirmed: submit checks the paste landed in this box before Return.
+                if ownsKeyboard(app) {
+                    emit(["ok": true, "app": appInfo(app), "role": role(field), "presses": presses, "launched": launched,
+                          "clicked": true, "focusConfirmed": false])
+                    exit(0)
+                }
+            }
         }
         if (useShortcut || useDock) && presses < 3 && Date().timeIntervalSince(lastPress) > 3 {
             if useShortcut { _ = press(chord: shortcut) } else if !appPath.isEmpty { launch(appPath) }
@@ -530,7 +593,10 @@ case "submit":
     guard let file = option("text-file"),
           let content = try? String(contentsOfFile: file, encoding: .utf8) else { fail("submit: missing --text-file") }
     guard let app = findSkydive() else { fail("skydive-not-running") }
-    guard let field = focusedField(in: app) else { fail("skydive-text-box-not-focused") }
+    let confirmed = focusedField(in: app)
+    guard let field = confirmed ?? (ownsKeyboard(app) ? snapshot(of: app).fields.first : nil) else {
+        fail("skydive-text-box-not-focused")
+    }
     let previous = NSPasteboard.general.string(forType: .string)
     setClipboard(content)
     pause(0.05)
@@ -547,7 +613,8 @@ case "submit":
             verified = normalize(value).contains(head) ? "yes" : "no"
         }
     } while verified == "no" && Date() < verifyUntil
-    if verified == "no" && !hasFlag("no-verify") {
+    // Press Return only if the task is visibly in Skydive's box (or focus was confirmed).
+    if (verified == "no" || (verified == "unreadable" && confirmed == nil)) && !hasFlag("no-verify") {
         if let previous = previous { setClipboard(previous) }
         fail("skydive-paste-not-landed")
     }
