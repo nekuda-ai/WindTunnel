@@ -50,6 +50,19 @@ test("an answer read off the screen is timed from when that screenshot was taken
   assert.equal(detector.push({ t: 4_300, ocrAt: 4_000, running: true, texts: ["[screen] Final answer: Figma"], buttons: [] }).t, 2_350);
 });
 
+test("an answer that flickers out of some screen frames still counts", () => {
+  const detector = createDetector({ prompt: PROMPT, since: 0 });
+  const screen = (t, ocrAt, seen) => ({ t, ocrAt, running: true, texts: seen ? ["[screen] Final answer: Figma"] : [], buttons: [] });
+  detector.push(screen(500, 400, false), { lastActivityAt: 3_000 });
+  detector.push(screen(5_000, 4_800, true), { lastActivityAt: 3_000 });
+  detector.push(screen(5_600, 5_400, false), { lastActivityAt: 3_000 });
+  detector.push(screen(6_200, 6_000, true), { lastActivityAt: 3_000 });
+  const verdict = detector.push(screen(6_900, 6_700, false), { lastActivityAt: 3_000 });
+  assert.equal(verdict.reason, "final-answer");
+  assert.equal(verdict.t, 4_800);
+  assert.equal(verdict.answer, "Figma");
+});
+
 test("our own prompt echoed in the panel and older text are ignored", () => {
   const detector = createDetector({ prompt: PROMPT, baselineTexts: ["Final answer: Dribbble"] });
   assert.equal(detector.push(at(0, ["Final answer: Dribbble", PROMPT])).done, false);

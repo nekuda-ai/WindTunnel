@@ -25,7 +25,8 @@ export const INSTRUCTIONS = "Use the website that is open in the browser window 
 
 export const buildPrompt = (task) => withToday(`${normalize(task.prompt)} ${INSTRUCTIONS}`);
 
-export const FINAL_ANSWER = /final answer\s*[:：]\s*(.+)/i;
+// A colon, or what screen reading sometimes makes of one.
+export const FINAL_ANSWER = /final answer\s*[:：;]\s*(.+)/i;
 const STOP = /\bstop\b/i;
 const CONTINUE = /\bcontinue\b/i;
 const USAGE = /\b(usage|allowance|limit)\b/i;
@@ -54,7 +55,8 @@ export function createDetector({ prompt = "", baselineTexts = [], since = null, 
     return (promptHead.length > 0 && lower.includes(promptHead)) || (lower.length >= 24 && promptText.includes(lower));
   };
   let signature = null, changedAt = 0, sawStop = false, stopClearedAt = 0, fresh = [], active = false, start = since;
-  let answerSince = null;
+  // The final answer as first seen; kept even if it flickers out of a frame.
+  let best = null;
 
   const marker = () => {
     for (let i = fresh.length - 1; i >= 0; i--) {
@@ -89,19 +91,26 @@ export function createDetector({ prompt = "", baselineTexts = [], since = null, 
       if (asksToContinue || fresh.some((text) => OUT_OF_USAGE.test(text))) return { done: true, reason: "usage-pause", t: now, ...current() };
       if (fresh.length || stopVisible || lastActivityAt > start) active = true;
       if (!active && now - start >= startMs) return { done: true, reason: "did-not-start", t: now, ...current() };
-      if (lastActivityAt > start && !marker() && now - Math.max(changedAt, lastActivityAt) >= pageIdleMs) {
-        return { done: true, reason: "page-idle", t: Math.max(changedAt, lastActivityAt), ...current() };
+      if (lastActivityAt > start && !marker() && !best && now - Math.max(changedAt, lastActivityAt) >= pageIdleMs) {
+        return { done: true, reason: "page-idle", t: lastActivityAt, ...current() };
       }
 
       // When did the final answer first show? For text read off the screen, the
       // moment that screenshot was taken (snapshot.ocrAt), not when we got to it.
+      // Done once the same answer was seen twice and Skydive has been still on the
+      // page for stableMs; the answer may flicker out of single frames.
       const found = marker();
-      if (found && answerSince === null) {
-        answerSince = found.text.startsWith("[screen]") && Number(snapshot?.ocrAt) > 0 ? Number(snapshot.ocrAt) : now;
+      if (found) {
+        const stamp = found.text.startsWith("[screen]") && Number(snapshot?.ocrAt) > 0 ? Number(snapshot.ocrAt) : now;
+        if (!best || best.answer !== found.answer) best = { ...found, since: stamp, seen: 1 };
+        else best.seen += 1;
       }
-      if (!found) answerSince = null;
+      const pageQuiet = now - Math.max(lastActivityAt, start ?? 0);
+      if (best && best.seen >= 2 && now - best.since >= stableMs && pageQuiet >= stableMs
+          && (!stopVisible || now - best.since >= stableMs * 4)) {
+        return { done: true, reason: "final-answer", t: best.since, finalText: best.text, answer: best.answer, reply: fresh.join("\n") };
+      }
       const quiet = now - changedAt;
-      if (found && quiet >= stableMs && (!stopVisible || quiet >= stableMs * 4)) return { done: true, reason: "final-answer", t: answerSince ?? changedAt, ...current() };
       if (!fresh.length) return { done: false };
 
       const idleFor = now - Math.max(changedAt, lastActivityAt);

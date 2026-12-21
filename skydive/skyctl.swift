@@ -815,7 +815,8 @@ case "watch":
         if let region = ocrRegion, Date().timeIntervalSince(lastOCR) >= ocrEvery {
             // Stamp the moment of the screenshot, not when reading it finished.
             ocrAt = nowMs()
-            ocr = ocrLines(region: region, fast: true)
+            // Careful (accurate) reading: the fast mode missed Skydive's bubble in some frames.
+            ocr = ocrLines(region: region, fast: hasFlag("ocr-fast"))
             lastOCR = Date()
         }
         emit(["t": nowMs(), "running": true, "pid": Int(current.processIdentifier), "texts": snap.texts,
