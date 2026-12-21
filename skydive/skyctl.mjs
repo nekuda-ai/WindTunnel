@@ -10,11 +10,15 @@ export const SOURCE = path.join(DIR, "skyctl.swift");
 export const BIN = path.join(DIR, ".bin", "skyctl");
 const STATE = path.join(DIR, ".bin", "state.json");
 
+// How `skyctl open` brings Skydive up: --manual, --shortcut X, or (no flag) open it like a Dock-icon click.
+export const openMode = (config) => config.manualOpen ? ["--manual"] : config.shortcut ? ["--shortcut", config.shortcut] : [];
+
 export function settings(env = process.env) {
   const state = readState();
   return {
     match: env.SKYDIVE_MATCH || "skydive",
-    shortcut: env.SKYDIVE_SHORTCUT || "ctrl+opt+cmd+s",
+    // Skydive's hotkey, e.g. "ctrl+space". Empty (default): open the Skydive app like a Dock-icon click.
+    shortcut: env.SKYDIVE_SHORTCUT || "",
     manualOpen: env.SKYDIVE_MANUAL_OPEN === "1",
     attemptMs: Number(env.WT_SKYDIVE_ATTEMPT_MS || 240_000),
     idleMs: Number(env.SKYDIVE_IDLE_MS || 30_000),

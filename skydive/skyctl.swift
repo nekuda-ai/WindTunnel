@@ -9,7 +9,8 @@
 // Commands
 //   doctor   [--match skydive] [--prompt]           what is running, permission, what Skydive shows
 //   open     [--match] [--shortcut ctrl+opt+cmd+s] [--bundle-path P] [--manual] [--timeout 12]
-//            make Skydive's text box focused (presses the shortcut unless --manual)
+//            make Skydive's text box focused: by its hotkey if --shortcut is given,
+//            otherwise by opening the app like a Dock-icon click; --manual waits for you
 //   snapshot [--match | --pid N]                    texts and buttons Skydive shows now
 //   submit   [--match | --pid N] --text-file F [--no-verify]   paste F into the focused text box, press Return
 //   watch    [--match | --pid N] [--interval 0.3] [--max-seconds 1800]   one snapshot per line until killed
@@ -371,17 +372,25 @@ case "doctor":
     exit(trusted ? 0 : 1)
 
 case "open":
+    // Three ways to bring Skydive up:
+    //   --shortcut X   press Skydive's hotkey
+    //   (default)      open the Skydive app like clicking its Dock icon (no hotkey needed)
+    //   --manual       wait for the operator to open it
     requireTrust()
     let shortcut = option("shortcut") ?? ""
-    let manual = hasFlag("manual") || shortcut.isEmpty
+    let manual = hasFlag("manual")
+    let useShortcut = !manual && !shortcut.isEmpty
+    let useDock = !manual && shortcut.isEmpty
     let deadline = Date(timeIntervalSinceNow: number("timeout", 12))
     var presses = 0
     var lastPress = Date.distantPast
     var launched = false
     var focusTries = 0
+    var appPath = option("bundle-path") ?? ""
     // Already open with a text box? Focus it instead of pressing the shortcut,
     // because pressing it again would hide Skydive.
     if let app = findSkydive() {
+        if let url = app.bundleURL { appPath = url.path }
         if let field = focusedField(in: app) {
             emit(["ok": true, "app": appInfo(app), "role": role(field), "presses": 0, "launched": false])
             exit(0)
@@ -396,8 +405,14 @@ case "open":
             }
         }
     }
-    if !manual {
+    if useShortcut {
         if !press(chord: shortcut) { fail("bad-shortcut: \(shortcut)") }
+        presses = 1
+        lastPress = Date()
+    } else if useDock {
+        if appPath.isEmpty { fail("skydive-app-unknown: open Skydive once from the ChatGPT sidebar, then try again") }
+        launch(appPath)
+        launched = true
         presses = 1
         lastPress = Date()
     }
@@ -405,14 +420,14 @@ case "open":
         pause(0.25)
         guard let app = findSkydive() else {
             // Not running and the shortcut did nothing: start the app, then press again below.
-            if !manual, !launched, let path = option("bundle-path"), !path.isEmpty,
-               Date().timeIntervalSince(lastPress) > 3 {
-                launch(path)
+            if useShortcut, !launched, !appPath.isEmpty, Date().timeIntervalSince(lastPress) > 3 {
+                launch(appPath)
                 launched = true
                 lastPress = Date()
             }
             continue
         }
+        if let url = app.bundleURL { appPath = url.path }
         if let field = focusedField(in: app) {
             emit(["ok": true, "app": appInfo(app), "role": role(field), "presses": presses, "launched": launched])
             exit(0)
@@ -424,8 +439,8 @@ case "open":
             _ = setTrue(field, "AXFocused")
             continue
         }
-        if !manual && presses < 3 && Date().timeIntervalSince(lastPress) > 3 {
-            _ = press(chord: shortcut)
+        if (useShortcut || useDock) && presses < 3 && Date().timeIntervalSince(lastPress) > 3 {
+            if useShortcut { _ = press(chord: shortcut) } else if !appPath.isEmpty { launch(appPath) }
             presses += 1
             lastPress = Date()
             focusTries = 0

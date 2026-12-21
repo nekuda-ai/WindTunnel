@@ -7,7 +7,7 @@ Skydive has no API, so the `cu-skydive` arm drives the real app on a Mac:
 
 1. The harness resets the site (as for every arm).
 2. The arm opens the task's start page in a visible test browser (top-left of the screen).
-3. It opens Skydive with its keyboard shortcut, pastes the task, presses Return. **The clock starts.**
+3. It opens Skydive (like clicking its Dock icon, or with its hotkey if `SKYDIVE_SHORTCUT` is set), pastes the task, presses Return. **The clock starts.**
 4. It watches Skydive's panel (macOS Accessibility) and counts Skydive's clicks on the page.
 5. When Skydive replies with `Final answer: …` (or stops, asks a question, or goes idle), it presses Stop and quits Skydive.
 6. The harness scores the answer with the task's normal check and writes the row.
@@ -42,7 +42,7 @@ Results: `results/skydive/<timestamp>.csv` (Skydive columns) and the usual
 
 | Variable | Default | |
 |---|---|---|
-| `SKYDIVE_SHORTCUT` | `ctrl+opt+cmd+s` | Skydive's "Open Skydive" shortcut |
+| `SKYDIVE_SHORTCUT` | none | Skydive's hotkey (e.g. `ctrl+space`); by default Skydive is opened like a Dock-icon click |
 | `SKYDIVE_MATCH` | `skydive` | name or bundle id of the Skydive app |
 | `WT_SKYDIVE_ATTEMPT_MS` | `240000` | per-attempt cap (the board uses 600000) |
 | `SKYDIVE_QUIT` | set by doctor | `1` quit Skydive between tasks, `0` keep it open |
@@ -60,6 +60,8 @@ Results: `results/skydive/<timestamp>.csv` (Skydive columns) and the usual
 - `fake-skyctl.mjs` — test double used by the tests on any OS.
 
 ## Known limits (first version)
+
+- Skydive keeps a task memory across sessions. Clear it (ChatGPT > Settings > Skydive > Clear task memory) before a run; repeated attempts of the same task can still remember earlier ones.
 
 - Billing rule is assumed from OpenAI's help page; verify once against Settings > Usage on credits.
 - If Skydive's text cannot be read through Accessibility, `skydive/.bin/doctor.json` shows what it exposes.

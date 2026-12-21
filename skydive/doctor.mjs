@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
-import { ensureBuilt, saveState, settings, sky } from "./skyctl.mjs";
+import { ensureBuilt, openMode, saveState, settings, sky } from "./skyctl.mjs";
 
 const results = [];
 const check = (ok, name, fix = "") => {
@@ -61,19 +61,19 @@ if (built) {
 if (trusted) {
   let opened = null;
   try {
-    opened = await sky("open", ["--match", config.match, "--shortcut", config.shortcut, "--timeout", "12",
+    opened = await sky("open", ["--match", config.match, ...openMode(config), "--timeout", "12",
       ...(config.bundlePath ? ["--bundle-path", config.bundlePath] : [])], { timeoutMs: 25_000 });
   } catch (error) {
-    check(false, `Skydive opens with ${config.shortcut} and its text box is ready`,
-      "In ChatGPT: Settings > Keyboard shortcuts > Skydive > Open Skydive: set Control+Option+Command+S. "
-      + "In Skydive, switch to Typing (Command+D) if it is listening. Then run this again.");
+    check(false, "Skydive opens and its text box is ready",
+      "Open Skydive from the bottom of the ChatGPT sidebar and leave it open. "
+      + "If it is listening, press Command+D to switch it to Typing. Then run this again.");
     const dump = await sky("doctor", ["--match", config.match], { allowFail: true });
     fs.mkdirSync(path.join(import.meta.dirname, ".bin"), { recursive: true });
     fs.writeFileSync(path.join(import.meta.dirname, ".bin", "doctor.json"), JSON.stringify({ error: error.result ?? error.message, dump }, null, 2));
     console.log("       (details saved to skydive/.bin/doctor.json)");
   }
   if (opened) {
-    check(true, `Skydive opens with ${config.shortcut} and its text box is ready (${opened.app?.name ?? "?"})`);
+    check(true, `Skydive opens and its text box is ready (${opened.app?.name ?? "?"})`);
     if (opened.app?.path) saveState({ bundlePath: opened.app.path });
     const snapshot = await sky("snapshot", ["--pid", String(opened.app.pid)], { allowFail: true });
     check((snapshot.texts ?? []).length > 0, "Skydive's on-screen text is readable",
@@ -87,7 +87,7 @@ if (trusted) {
     let reopened = null;
     if (quit.ok && quit.terminated) {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
-      reopened = await sky("open", ["--match", config.match, "--shortcut", config.shortcut, "--timeout", "15",
+      reopened = await sky("open", ["--match", config.match, ...openMode(config), "--timeout", "15",
         ...(opened.app?.path ? ["--bundle-path", opened.app.path] : [])], { allowFail: true, timeoutMs: 25_000 });
     }
     const canQuit = reopened?.ok === true;

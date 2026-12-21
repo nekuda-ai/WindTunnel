@@ -15,7 +15,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { startUrl } from "../harness/tasks.mjs";
 import { buildPrompt, costUsd, createDetector, speedFor, summarizeActions } from "../skydive/detect.mjs";
-import { ensureBuilt, saveState, settings, sky, watch } from "../skydive/skyctl.mjs";
+import { ensureBuilt, openMode, saveState, settings, sky, watch } from "../skydive/skyctl.mjs";
 
 export const TOOL_VERSION = "skydive-app";
 export const MODEL = "skydive-default";
@@ -87,7 +87,7 @@ export async function run({ task, capsule, model = MODEL }) {
     const openArgs = ["--match", config.match, "--timeout", "12", ...(config.bundlePath ? ["--bundle-path", config.bundlePath] : [])];
     let opened;
     try {
-      opened = await sky("open", [...openArgs, ...(config.manualOpen ? ["--manual"] : ["--shortcut", config.shortcut])], { timeoutMs: 25_000 });
+      opened = await sky("open", [...openArgs, ...openMode(config)], { timeoutMs: 25_000 });
     } catch {
       process.stdout.write("\x07");
       say("Skydive did not open by itself. Open Skydive now and click into its text box. Waiting 45 seconds...");
