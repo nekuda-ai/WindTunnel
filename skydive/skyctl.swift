@@ -171,9 +171,16 @@ func label(_ element: AXUIElement) -> String {
     return parts.joined(separator: " | ")
 }
 
+// A Stop control that means "a task is running". Skydive always shows "Stop Skydive"
+// and, while its text box is open, "Stop and hide composer"; neither counts.
 func isStopLabel(_ text: String) -> Bool {
     text.range(of: "\\bstop\\b", options: [.regularExpression, .caseInsensitive]) != nil
         && text.range(of: "skydive", options: .caseInsensitive) == nil
+        && text.range(of: "composer", options: .caseInsensitive) == nil
+}
+
+func isHideComposerLabel(_ text: String) -> Bool {
+    text.range(of: "hide composer", options: .caseInsensitive) != nil
 }
 
 struct Snapshot {
@@ -181,6 +188,7 @@ struct Snapshot {
     var buttons: [String] = []
     var fields: [AXUIElement] = []
     var stopButtons: [AXUIElement] = []
+    var hideButtons: [AXUIElement] = []
     var visited = 0
 }
 
@@ -194,6 +202,7 @@ func walk(_ element: AXUIElement, depth: Int, into snapshot: inout Snapshot, see
         if !text.isEmpty {
             snapshot.buttons.append(text)
             if isStopLabel(text) { snapshot.stopButtons.append(element) }
+            if isHideComposerLabel(text) { snapshot.hideButtons.append(element) }
         }
     } else {
         if fieldRoles.contains(elementRole) { snapshot.fields.append(element) }
@@ -653,6 +662,11 @@ case "stop":
     if let button = snap.stopButtons.first,
        AXUIElementPerformAction(button, "AXPress" as CFString) == .success {
         emit(["ok": true, "method": "button"])
+        exit(0)
+    }
+    if let button = snap.hideButtons.first,
+       AXUIElementPerformAction(button, "AXPress" as CFString) == .success {
+        emit(["ok": true, "method": "hide-composer"])
         exit(0)
     }
     makeFrontmost(app)

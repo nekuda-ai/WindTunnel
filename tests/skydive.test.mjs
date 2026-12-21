@@ -58,6 +58,13 @@ test("without the marker: done once Stop is gone and nothing moves", () => {
   assert.equal(verdict.finalText, "The tool is Figma.");
 });
 
+test("Skydive's always-on Stop Skydive / Stop and hide composer buttons don't count as working", () => {
+  const detector = createDetector({ prompt: PROMPT });
+  const buttons = ["Stop and hide composer | Stop and hide composer", "Stop Skydive"];
+  detector.push({ t: 0, running: true, texts: ["Final answer: Figma"], buttons });
+  assert.equal(detector.push({ t: 1_600, running: true, texts: ["Final answer: Figma"], buttons }).reason, "final-answer");
+});
+
 test("a question back to the user ends the attempt early", () => {
   const detector = createDetector({ prompt: PROMPT });
   detector.push(at(0, ["Which listing do you mean?"]));

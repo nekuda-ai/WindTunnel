@@ -77,7 +77,7 @@ export function createDetector({ prompt = "", baselineTexts = [], stableMs = 1_5
       const buttons = snapshot?.buttons ?? [];
       const stopVisible = typeof snapshot?.stop === "boolean"
         ? snapshot.stop
-        : buttons.some((label) => STOP.test(label) && !/skydive/i.test(label));
+        : buttons.some((label) => STOP.test(label) && !/skydive|composer/i.test(label));
       if (stopVisible) { sawStop = true; stopClearedAt = 0; }
       else if (sawStop && !stopClearedAt) stopClearedAt = now;
 
