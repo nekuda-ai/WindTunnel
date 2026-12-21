@@ -42,9 +42,10 @@ const OUT_OF_USAGE = /\bout of usage\b/i;
 //   idle                     nothing changed on screen or on the page for idleMs
 //   usage-pause              Skydive stopped to ask about usage (an infrastructure stop)
 //   did-not-start            no sign of Skydive working within startMs of sending (infrastructure)
+//   page-idle                Skydive acted on the page, then nothing moved for pageIdleMs and no answer was read
 // `t` in a done verdict is when Skydive's text last changed — the moment it
 // finished replying — not when we noticed.
-export function createDetector({ prompt = "", baselineTexts = [], since = null, stableMs = 1_500, noMarkerMs = 5_000, questionMs = 8_000, idleMs = 30_000, startMs = 20_000 } = {}) {
+export function createDetector({ prompt = "", baselineTexts = [], since = null, stableMs = 1_500, noMarkerMs = 5_000, questionMs = 8_000, idleMs = 30_000, startMs = 20_000, pageIdleMs = 45_000 } = {}) {
   const baseline = new Set(baselineTexts.map(normalize));
   const promptText = normalize(prompt).toLowerCase();
   const promptHead = promptText.slice(0, 48);
@@ -87,6 +88,9 @@ export function createDetector({ prompt = "", baselineTexts = [], since = null, 
       if (asksToContinue || fresh.some((text) => OUT_OF_USAGE.test(text))) return { done: true, reason: "usage-pause", t: now, ...current() };
       if (fresh.length || stopVisible || lastActivityAt > start) active = true;
       if (!active && now - start >= startMs) return { done: true, reason: "did-not-start", t: now, ...current() };
+      if (lastActivityAt > start && !marker() && now - Math.max(changedAt, lastActivityAt) >= pageIdleMs) {
+        return { done: true, reason: "page-idle", t: Math.max(changedAt, lastActivityAt), ...current() };
+      }
 
       const quiet = now - changedAt;
       if (marker() && quiet >= stableMs && (!stopVisible || quiet >= stableMs * 4)) return { done: true, reason: "final-answer", t: changedAt, ...current() };

@@ -64,6 +64,9 @@ if (built) {
       + `run from ${terminalName})`);
   }
   if (trusted) check(report.postEvents === true, `${terminalName} may send keystrokes`, permissionFix);
+  if (trusted) check(report.screenCapture === true, `${terminalName} may read text on screen (Skydive shows its answer only on screen)`,
+    `System Settings > Privacy & Security > Screen & System Audio Recording: turn on ${terminalName}. `
+    + `Then quit ${terminalName} completely (Cmd+Q), reopen it, and run this again.`);
   trusted = trusted && report.postEvents === true;
 }
 

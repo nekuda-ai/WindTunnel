@@ -74,6 +74,15 @@ test("gives up fast when Skydive never starts the task", () => {
   assert.notEqual(working.push(at(20_100, ["Looking at the page"]), { lastActivityAt: 19_000 }).reason, "did-not-start");
 });
 
+test("ends when Skydive stopped acting on the page and no answer appeared", () => {
+  const detector = createDetector({ prompt: PROMPT, since: 0 });
+  detector.push(at(1_000, []));
+  assert.equal(detector.push(at(30_000, []), { lastActivityAt: 5_000 }).done, false);
+  const verdict = detector.push(at(50_100, []), { lastActivityAt: 5_000 });
+  assert.equal(verdict.reason, "page-idle");
+  assert.equal(verdict.t, 5_000);
+});
+
 test("a question back to the user ends the attempt early", () => {
   const detector = createDetector({ prompt: PROMPT });
   detector.push(at(0, ["Which listing do you mean?"]));

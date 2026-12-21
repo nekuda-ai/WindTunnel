@@ -156,7 +156,11 @@ export async function run({ task, capsule, model = MODEL }) {
       for (const match of ["com.openai.sky.dive", "com.openai.sky.dive.agent"]) {
         dumps[match] = await sky("dump", ["--match", match], { allowFail: true, timeoutMs: 20_000 });
       }
-      fs.writeFileSync(path.join(AX_DIR, `${task.id}-${Date.now()}.json`), JSON.stringify({ verdict, dumps }, null, 2));
+      const stamp = `${task.id}-${Date.now()}`;
+      const screen = config.ocrRegion
+        ? await sky("snapshot", [...pidArgs, "--ocr-region", config.ocrRegion, "--ocr-save", path.join(AX_DIR, `${stamp}.png`)], { allowFail: true, timeoutMs: 20_000 })
+        : null;
+      fs.writeFileSync(path.join(AX_DIR, `${stamp}.json`), JSON.stringify({ verdict, screen: screen && { ocr: screen.ocr, screenCapture: screen.screenCapture }, dumps }, null, 2));
     } catch { /* diagnostics only */ }
 
     // 5. Stop Skydive (and quit it, so the next attempt starts with no memory of this one).
